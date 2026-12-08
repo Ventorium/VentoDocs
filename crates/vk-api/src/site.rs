@@ -27,11 +27,9 @@ use vk_store::repo::publishes::PublishWithDir;
 use vk_store::repo::users::verify_password;
 
 use crate::AppState;
-use crate::auth::{sign_site_token, verify_site_token};
+use crate::auth::{sign_site_token, verify_site_token, SITE_TOKEN_TTL_HOURS};
 use crate::files::{deliver_current, guess_mime};
 
-/// 站点 token / 密码门 cookie 有效期（小时）。
-const SITE_TOKEN_TTL_HOURS: u64 = 24;
 const INDEX_NAME: &str = "index.html";
 
 /// M2.29：主站 favicon（内嵌 SVG）。发布站点自身没有 favicon 时，

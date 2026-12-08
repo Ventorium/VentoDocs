@@ -75,6 +75,23 @@ impl Files {
         Ok(to_meta(&r))
     }
 
+    /// P4：按名精确查找单个未删除文件（WebDAV 路径逐段解析用，避免整表 list）。
+    pub async fn find_child_by_name(
+        pool: &PgPool,
+        directory_id: Uuid,
+        name: &str,
+    ) -> Result<Option<FileMeta>> {
+        let r: Option<FileRow> = sqlx::query_as(&format!(
+            "SELECT {FILE_SELECT} FROM files
+             WHERE directory_id = $1 AND name = $2 AND deleted_at IS NULL"
+        ))
+        .bind(directory_id)
+        .bind(name)
+        .fetch_optional(pool)
+        .await?;
+        Ok(r.as_ref().map(to_meta))
+    }
+
     /// 上传新文件：对象写入由调用方先完成（内容寻址），此处只登记元数据。
     pub async fn create(
         pool: &PgPool,
@@ -544,26 +561,7 @@ impl Files {
         }
         let src = to_meta(&row);
         let id = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO files (id, directory_id, name, size, sha256, mime, current_version, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-        )
-        .bind(id)
-        .bind(target_dir)
-        .bind(new_name)
-        .bind(src.size as i64)
-        .bind(sha_of(pool, file_id).await?)
-        .bind(&src.mime)
-        .bind(src.current_version as i32)
-        .bind(actor)
-        .execute(pool)
-        .await
-        .map_err(|e| match e {
-            sqlx::Error::Database(db) if db.code().as_deref() == Some("23505") => {
-                StoreError::NameConflict(format!("同级已存在同名文件：{new_name}"))
-            }
-            other => other.into(),
-        })?;
+        let sha = sha_of(pool, file_id).await?;
         // 复制全部版本行到新文件（内容寻址共享对象，仅复制元数据）
         let versions: Vec<VersionRow> = sqlx::query_as(
             "SELECT version, sha256, size, note, created_by, encoding
@@ -572,6 +570,29 @@ impl Files {
         .bind(file_id)
         .fetch_all(pool)
         .await?;
+        // 单事务提交文件行 + 全部版本行 + 审计：中途失败整体回滚，
+        // 不再留下"只有文件行没有版本行"的半成品拷贝
+        let mut tx = pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO files (id, directory_id, name, size, sha256, mime, current_version, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(id)
+        .bind(target_dir)
+        .bind(new_name)
+        .bind(src.size as i64)
+        .bind(&sha)
+        .bind(&src.mime)
+        .bind(src.current_version as i32)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| match e {
+            sqlx::Error::Database(db) if db.code().as_deref() == Some("23505") => {
+                StoreError::NameConflict(format!("同级已存在同名文件：{new_name}"))
+            }
+            other => other.into(),
+        })?;
         for v in &versions {
             sqlx::query(
                 "INSERT INTO file_versions (id, file_id, version, sha256, size, note, created_by, encoding)
@@ -585,12 +606,11 @@ impl Files {
             .bind(&v.note)
             .bind(v.created_by)
             .bind(&v.encoding)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
         }
-        // 审计独立提交
-        super::audit::Audit::log(
-            pool,
+        super::audit::Audit::log_tx(
+            &mut *tx,
             Some(actor),
             "file",
             "copy",
@@ -600,6 +620,7 @@ impl Files {
             ip,
         )
         .await?;
+        tx.commit().await?;
         Self::get_meta(pool, id).await
     }
 

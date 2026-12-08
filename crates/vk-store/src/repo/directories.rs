@@ -86,6 +86,23 @@ impl Directories {
         Self::get(pool, id).await
     }
 
+    /// P4：按名精确查找单个未删除子目录（WebDAV 路径逐段解析用，避免整表 list）。
+    pub async fn find_child_by_name(
+        pool: &PgPool,
+        parent_id: Uuid,
+        name: &str,
+    ) -> Result<Option<Directory>> {
+        let r: Option<DirRow> = sqlx::query_as(&format!(
+            "SELECT {DIR_SELECT} FROM directories
+             WHERE parent_id = $1 AND name = $2 AND deleted_at IS NULL"
+        ))
+        .bind(parent_id)
+        .bind(name)
+        .fetch_optional(pool)
+        .await?;
+        Ok(r.as_ref().map(to_dir))
+    }
+
     /// 列目录内容：子目录 + 文件（未删除），按名称排序。
     pub async fn list_children(pool: &PgPool, dir_id: Uuid) -> Result<(Directory, Vec<EntryKind>)> {
         let dir = Self::get(pool, dir_id).await?;

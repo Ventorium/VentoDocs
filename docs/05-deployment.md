@@ -54,7 +54,7 @@ docker build -t vento:latest .
 | `VIENTO_AUDIT_RETENTION_DAYS` | `365` | 审计日志保留天数（后台任务清理） |
 | `VIENTO_JANITOR_INTERVAL_MINUTES` | `360` | 后台维护间隔；`0` = 关闭（需自行运维磁盘） |
 | `VIENTO_CORS_ORIGINS` | 空 | 跨域来源白名单（逗号分隔）；空 = 仅同源 |
-| `VIENTO_TRUST_PROXY` | `false` | 信任 `X-Forwarded-For`/`X-Real-IP`；仅在可信反代后设为 true |
+| `VIENTO_TRUST_PROXY` | `false` | 信任 `X-Forwarded-For`/`X-Real-IP` 及 `X-Forwarded-Host`（发布站点路由采信该头）；仅在可信反代后设为 true |
 | `VIENTO_PUBLISH_DOMAIN` | 空 = 禁用 | 目录网站发布泛域名后缀，如 `publish.example.com`（需泛域名 + 泛证书，见 §6） |
 | `VENTO_EDITOR_DIST` | `editor-dist`（相对 CWD） | 在线编辑器静态资源目录；目录缺失 `index.html` 时编辑功能自动降级 |
 | `VIENTO_LDAP_HOST` | 空 = 禁用 | LDAP 目录导入（§15/16/17），配合下方变量 |

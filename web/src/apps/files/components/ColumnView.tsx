@@ -318,6 +318,9 @@ const ColumnView = ({ dirId, initialScope = null, onNavigateDir, onOpenFile, onT
     if (cur.length > 0 && cur[cur.length - 1].dirId === target) return
     const seq = ++buildSeq.current
     // 自目标向根收集祖先，反转后拼在根之后 → 列栈 [根, …, 目标]（左→右）
+    // P7：缓存遍历祖先时已拉取的目录页，第二遍建列直接复用，
+    // 避免链路中每个目录被重复拉取两次（2D+1 → D+1 次请求）
+    const pageCache = new Map<string, Awaited<ReturnType<typeof loadDir>>>()
     const ancestors: string[] = []
     if (targetId && targetId !== ROOT_DIR_ID) {
       let curId: string | null = targetId
@@ -326,6 +329,7 @@ const ColumnView = ({ dirId, initialScope = null, onNavigateDir, onOpenFile, onT
         ancestors.push(curId)
         try {
           const page = await loadDir(curId)
+          pageCache.set(curId, page)
           curId = page.directory.parent_id
         } catch {
           return
@@ -339,7 +343,7 @@ const ColumnView = ({ dirId, initialScope = null, onNavigateDir, onOpenFile, onT
     const loaded: FmCol[] = []
     for (const id of chain) {
       try {
-        const page = await loadDir(id)
+        const page = pageCache.get(id) ?? (await loadDir(id))
         loaded.push({
           dirId: id,
           name: page.directory.name,

@@ -14,6 +14,7 @@ import {
   ImageViewer,
   isTextFamily,
   MAX_TEXT_BYTES,
+  MEDIA_MAX_BYTES,
   MdView,
   MediaPlayer,
   PdfEmbed,
@@ -61,6 +62,7 @@ const FilePreview = ({ file, editable, onExitEdit, onSaved, onReload, textSaveRe
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
   const [loading, setLoading] = useState(!isOffice)
   const [failed, setFailed] = useState(false)
+  const [mediaTooLarge, setMediaTooLarge] = useState(false)
   const [draft, setDraft] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -71,12 +73,18 @@ const FilePreview = ({ file, editable, onExitEdit, onSaved, onReload, textSaveRe
     let url: string | null = null
     setLoading(true)
     setFailed(false)
+    setMediaTooLarge(false)
     setText(null)
     setHex(null)
     setDraft(null)
     setTruncated(false)
     const load = async () => {
       try {
+        // P12：媒体文件超过 1GB 时不拉全文（避免浏览器卡死），直接提示过大
+        if (isMedia && file.size > MEDIA_MAX_BYTES) {
+          if (!cancelled) setMediaTooLarge(true)
+          return
+        }
         const res = await fetchFileContent(file.id)
         if (cancelled) return
         if (isMedia) {
@@ -246,6 +254,15 @@ const FilePreview = ({ file, editable, onExitEdit, onSaved, onReload, textSaveRe
       <div className="flex flex-col items-center gap-12px py-80px">
         <FileIcon name={file.name} size={48} />
         <div style={{ fontSize: 14, color: 'var(--vd-text-secondary)' }}>预览加载失败，文件可能不存在或无权限</div>
+      </div>
+    )
+  }
+
+  if (isMedia && mediaTooLarge) {
+    return (
+      <div className="flex flex-col items-center gap-12px py-80px">
+        <FileIcon name={file.name} size={48} />
+        <div style={{ fontSize: 14, color: 'var(--vd-text-secondary)' }}>文件过大，无法预览</div>
       </div>
     )
   }

@@ -63,6 +63,9 @@ pub fn sign_token(secret: &str, user: &User, ttl_hours: u64) -> Result<String, A
     .map_err(|e| ApiError::internal(format!("JWT 签发失败：{e}")))
 }
 
+/// M2.26：站点 token 有效期（小时），签发/校验/Cookie/过期提示统一引用此常量。
+pub const SITE_TOKEN_TTL_HOURS: u64 = 24;
+
 /// M2.26：签发站点 token（sub=publish:{publish_id}，role=site），用于发布站点密码门。
 /// 与系统账号 token 同源（同一 jwt_secret），但 sub 前缀不同，parse_token 会拒绝它。
 pub fn sign_site_token(secret: &str, publish_id: &str, ttl_hours: u64) -> Result<String, ApiError> {

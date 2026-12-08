@@ -103,6 +103,9 @@ export type ViewerKind = 'image' | 'pdf' | 'video' | 'audio' | 'markdown' | 'cod
 /** 文本预览上限 4MB（超出仅显示开头部分）。 */
 export const MAX_TEXT_BYTES = 4 * 1024 * 1024
 
+/** 媒体预览上限 1GB（超过则前端不拉全文，避免浏览器卡死）。 */
+export const MEDIA_MAX_BYTES = 1024 * 1024 * 1024
+
 const getExt = (name: string): string => {
   const i = name.lastIndexOf('.')
   if (i <= 0 || i === name.length - 1) return ''

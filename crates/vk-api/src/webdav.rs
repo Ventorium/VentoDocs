@@ -42,8 +42,9 @@ use vk_store::ROOT_DIR as ROOT;
 const DAV_PREFIX: &str = "/dav";
 const MAX_LOCK_SECS: u64 = 7 * 24 * 3600;
 /// Basic 凭据校验结果缓存 TTL：Windows/macOS 每个请求都会带 Basic 头，
-/// 每次都跑 Argon2/LDAP bind 会让挂载浏览慢到不可用。
-const AUTH_CACHE_TTL: Duration = Duration::from_secs(300);
+/// 每次都跑 Argon2/LDAP bind 会让挂载浏览慢到不可用；
+/// 30s 在「挂载浏览性能」与「改密/禁用后尽快失效」之间取平衡。
+const AUTH_CACHE_TTL: Duration = Duration::from_secs(30);
 
 /// 路径段编码：保留 RFC3986 unreserved 字符，其余（含非 ASCII）逐字节百分号编码。
 const SEG_ENCODE: &AsciiSet = &CONTROLS
@@ -499,23 +500,26 @@ async fn resolve_target(state: &AppState, user: &DavUser, segs: &[String]) -> DR
         if kind == ResKind::File {
             return Err(DavError::not_found());
         }
-        let (_dir, children) = Directories::list_children(state.db.pool(), id).await?;
-        let Some(found) = children.iter().find(|e| entry_name(e) == *seg) else {
+        // 逐段精确按名查找（先目录后文件，与 list_children 目录优先顺序一致），
+        // 避免每一层路径都拉取整目录列表再在内存中 find
+        let (is_dir, child_id) = if let Some(d) =
+            Directories::find_child_by_name(state.db.pool(), id, seg).await?
+        {
+            (true, d.id)
+        } else if let Some(f) = Files::find_child_by_name(state.db.pool(), id, seg).await? {
+            (false, f.id)
+        } else {
             if idx == segs[2..].len() - 1 {
                 return Ok(Target::Missing);
             }
             return Err(DavError::not_found());
         };
-        match found {
-            EntryKind::Directory { directory } => {
-                kind = ResKind::Dir;
-                id = directory.id;
-            }
-            EntryKind::File(f) => {
-                kind = ResKind::File;
-                id = f.file.id;
-            }
-        }
+        kind = if is_dir {
+            ResKind::Dir
+        } else {
+            ResKind::File
+        };
+        id = child_id;
     }
     Ok(Target::Res(DavRes {
         kind,
@@ -523,13 +527,6 @@ async fn resolve_target(state: &AppState, user: &DavUser, segs: &[String]) -> DR
         scope,
         segs: segs.to_vec(),
     }))
-}
-
-fn entry_name(e: &EntryKind) -> &str {
-    match e {
-        EntryKind::Directory { directory } => &directory.name,
-        EntryKind::File(f) => &f.file.name,
-    }
 }
 
 async fn res_meta(state: &AppState, res: &DavRes) -> DResult<ResMeta> {
@@ -653,7 +650,7 @@ fn file_etag(f: &FileMeta) -> String {
     )
 }
 
-fn node_xml(n: &DavNode) -> String {
+fn node_xml(n: &DavNode, user: &DavUser) -> String {
     let resourcetype = if n.is_dir {
         "<d:resourcetype><d:collection/></d:resourcetype>"
     } else {
@@ -683,13 +680,13 @@ fn node_xml(n: &DavNode) -> String {
         content_length,
         esc(&http_date(n.mtime)),
         etag,
-        lock_discovery_xml(&n.href),
+        lock_discovery_xml(&n.href, user),
     )
 }
 
 /// PROPFIND 的 `lockdiscovery`：把当前进程内仍有效的锁回给客户端。
 /// Windows/Office 在 LOCK 后会重新 PROPFIND 校验，返回空会让它们误判未加锁。
-fn lock_discovery_xml(href: &str) -> String {
+fn lock_discovery_xml(href: &str, user: &DavUser) -> String {
     let now = Instant::now();
     let mut map = locks().lock().unwrap_or_else(|e| e.into_inner());
     let mut body = String::new();
@@ -701,14 +698,21 @@ fn lock_discovery_xml(href: &str) -> String {
             continue;
         }
         let remaining = l.expires.saturating_duration_since(now).as_secs().max(1);
+        // 仅锁持有者或管理员可见锁令牌，他人只看到资源被锁（owner 匿名化）
+        let reveal = user.is_admin || l.user_id == user.id;
+        let (owner, token_part) = if reveal {
+            (
+                esc(&l.owner),
+                format!("<d:locktoken><d:href>{}</d:href></d:locktoken>", esc(&l.token)),
+            )
+        } else {
+            (String::new(), String::new())
+        };
         body.push_str(&format!(
             "<d:activelock><d:locktype><d:write/></d:locktype>\
 <d:lockscope><d:exclusive/></d:lockscope><d:depth>infinity</d:depth>\
-<d:owner>{}</d:owner><d:timeout>Second-{}</d:timeout>\
-<d:locktoken><d:href>{}</d:href></d:locktoken><d:lockroot><d:href>{}</d:href></d:lockroot></d:activelock>",
-            esc(&l.owner),
-            remaining,
-            esc(&l.token),
+<d:owner>{owner}</d:owner><d:timeout>Second-{remaining}</d:timeout>\
+{token_part}<d:lockroot><d:href>{}</d:href></d:lockroot></d:activelock>",
             esc(h)
         ));
     }
@@ -716,11 +720,11 @@ fn lock_discovery_xml(href: &str) -> String {
     format!("<d:lockdiscovery>{body}</d:lockdiscovery>")
 }
 
-fn multistatus(nodes: &[DavNode]) -> Response {
+fn multistatus(nodes: &[DavNode], user: &DavUser) -> Response {
     let mut body =
         String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\">");
     for n in nodes {
-        body.push_str(&node_xml(n));
+        body.push_str(&node_xml(n, user));
     }
     body.push_str("</d:multistatus>");
     (
@@ -817,7 +821,7 @@ async fn propfind(
             }
         }
     }
-    Ok(multistatus(&nodes))
+    Ok(multistatus(&nodes, user))
 }
 
 fn scope_node(scope: Scope) -> DavNode {
@@ -1281,71 +1285,100 @@ async fn move_or_copy(
             "目标已存在且 Overwrite: F",
         ));
     }
+    // 先检查源/目标两端锁与权限，再把已存在的目标移入回收站，
+    // 源被锁时原文件不会被误移入回收站
     if let Some(ref d) = dest_existing {
         check_lock(&href_for(&d.segs, d.kind == ResKind::Dir), headers)?;
         let dp = perms_of(state, user, d).await?;
         if !dp.contains(Perm::DELETE_RESTORE) {
             return Err(DavError::forbidden());
         }
+    }
+    check_lock(&href_for(&src.segs, src.kind == ResKind::Dir), headers)?;
+    if let Some(ref d) = dest_existing {
         match d.kind {
             ResKind::File => Files::trash(state.db.pool(), d.id, user.id, None).await?,
             ResKind::Dir => Directories::trash(state.db.pool(), d.id, user.id, None).await?,
         }
     }
-    check_lock(&href_for(&src.segs, src.kind == ResKind::Dir), headers)?;
 
-    if is_move {
-        match src.kind {
-            ResKind::File => {
-                let same_parent = segs.len() >= 2
-                    && dest_segs.len() == segs.len()
-                    && segs[..segs.len() - 1] == dest_segs[..dest_segs.len() - 1];
-                if same_parent {
-                    Files::rename(state.db.pool(), src.id, &dest_name, user.id, None).await?;
-                } else {
-                    Files::move_to(
+    let outcome: DResult<()> = async {
+        if is_move {
+            match src.kind {
+                ResKind::File => {
+                    let same_parent = segs.len() >= 2
+                        && dest_segs.len() == segs.len()
+                        && segs[..segs.len() - 1] == dest_segs[..dest_segs.len() - 1];
+                    if same_parent {
+                        Files::rename(state.db.pool(), src.id, &dest_name, user.id, None).await?;
+                    } else {
+                        Files::move_to(
+                            state.db.pool(),
+                            src.id,
+                            dest_parent_id,
+                            Some(&dest_name),
+                            user.id,
+                            None,
+                        )
+                        .await?;
+                    }
+                }
+                ResKind::Dir => {
+                    if segs[..segs.len() - 1] == dest_segs[..dest_segs.len() - 1] {
+                        Directories::rename(state.db.pool(), src.id, &dest_name, user.id, None)
+                            .await?;
+                    } else {
+                        Directories::move_to(
+                            state.db.pool(),
+                            src.id,
+                            dest_parent_id,
+                            user.id,
+                            None,
+                        )
+                        .await?;
+                        if src.segs.last() != Some(&dest_name) {
+                            Directories::rename(state.db.pool(), src.id, &dest_name, user.id, None)
+                                .await?;
+                        }
+                    }
+                }
+            }
+        } else {
+            match src.kind {
+                ResKind::File => {
+                    let f = Files::get_meta(state.db.pool(), src.id).await?;
+                    ensure_quota(state, user.id, f.size).await?;
+                    Files::copy_to(
                         state.db.pool(),
                         src.id,
                         dest_parent_id,
-                        Some(&dest_name),
+                        &dest_name,
                         user.id,
                         None,
                     )
                     .await?;
                 }
-            }
-            ResKind::Dir => {
-                if segs[..segs.len() - 1] == dest_segs[..dest_segs.len() - 1] {
-                    Directories::rename(state.db.pool(), src.id, &dest_name, user.id, None).await?;
-                } else {
-                    Directories::move_to(state.db.pool(), src.id, dest_parent_id, user.id, None)
-                        .await?;
-                    if src.segs.last() != Some(&dest_name) {
-                        Directories::rename(state.db.pool(), src.id, &dest_name, user.id, None)
-                            .await?;
-                    }
+                ResKind::Dir => {
+                    copy_dir_recursive(state, user, &src, dest_parent_id, &dest_name, 0).await?;
                 }
             }
         }
-    } else {
-        match src.kind {
-            ResKind::File => {
-                let f = Files::get_meta(state.db.pool(), src.id).await?;
-                ensure_quota(state, user.id, f.size).await?;
-                Files::copy_to(
-                    state.db.pool(),
-                    src.id,
-                    dest_parent_id,
-                    &dest_name,
-                    user.id,
-                    None,
-                )
-                .await?;
-            }
-            ResKind::Dir => {
-                copy_dir_recursive(state, user, &src, dest_parent_id, &dest_name, 0).await?;
-            }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = outcome {
+        // 目标已移入回收站后操作失败：尽力恢复原文件，避免原文件滞留回收站
+        if let Some(ref d) = dest_existing {
+            let _ = match d.kind {
+                ResKind::File => Files::restore(state.db.pool(), d.id, user.id, None)
+                    .await
+                    .map(|_| ()),
+                ResKind::Dir => Directories::restore(state.db.pool(), d.id, user.id, None)
+                    .await
+                    .map(|_| ()),
+            };
         }
+        return Err(e);
     }
     let status = if dest_existing.is_some() {
         StatusCode::NO_CONTENT
@@ -1442,6 +1475,8 @@ fn destination_segments(raw: &str) -> DResult<Vec<String>> {
 struct DavLock {
     token: String,
     owner: String,
+    /// 加锁用户 id：解锁需身份匹配（管理员可强制），避免锁令牌经 PROPFIND 泄露后被他人使用
+    user_id: Uuid,
     expires: Instant,
     timeout_secs: u64,
 }
@@ -1552,7 +1587,9 @@ async fn lock(
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
             .contains(&existing.token);
-        if supplied {
+        // 与 unlock 一致：re-LOCK 续期同样只允许持锁人或管理员，
+        // 防止持他人 token 的第三方续期锁
+        if supplied && (existing.user_id == user.id || user.is_admin) {
             let l = DavLock {
                 expires: Instant::now() + Duration::from_secs(timeout_secs),
                 timeout_secs,
@@ -1573,6 +1610,7 @@ async fn lock(
     let l = DavLock {
         token: token.clone(),
         owner: user.display_name.clone(),
+        user_id: user.id,
         expires: Instant::now() + Duration::from_secs(timeout_secs),
         timeout_secs,
     };
@@ -1637,6 +1675,10 @@ async fn unlock(
     let Some(l) = map.get(&href).cloned() else {
         return Err(DavError::new(StatusCode::CONFLICT, "资源未被锁定"));
     };
+    // 解锁须与加锁者身份一致（管理员可强制），锁令牌本身不再经 PROPFIND 泄露给他人
+    if l.user_id != user.id && !user.is_admin {
+        return Err(DavError::forbidden());
+    }
     if l.token != token {
         return Err(DavError::new(
             StatusCode::PRECONDITION_FAILED,

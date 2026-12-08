@@ -34,9 +34,6 @@ const VALID_POLICIES: &[&str] = &["anon", "login", "preview_only"];
 /// M2.28：站点模式。static = 纯静态；spa = Vite try_files 回退；file_index = 目录文件列表。
 pub const VALID_SITE_MODES: &[&str] = &["static", "spa", "file_index"];
 
-/// M2.26：站点 token 有效期（秒）。
-const SITE_TOKEN_TTL_SECONDS: i64 = 24 * 3600;
-
 #[derive(Deserialize)]
 pub struct PublishReq {
     /// anon（默认匿名可读）| login（需站点密码）| preview_only（匿名仅预览）
@@ -70,9 +67,6 @@ fn publish_url(domain: Option<&str>, publish_id: &str) -> Option<String> {
 pub fn effective_publish_domain(state: &AppState) -> Option<String> {
     state.cfg.publish_domain.clone().filter(|s| !s.trim().is_empty())
 }
-
-/// M2.26：站点 token 有效期（小时）。
-const SITE_TOKEN_TTL_HOURS: u64 = 24;
 
 /// 开启（或更新策略）目录发布。
 pub async fn enable(
@@ -306,8 +300,10 @@ pub async fn public_verify_password(
     {
         return Err(ApiError::unauthorized_with("站点密码错误"));
     }
-    let token = crate::auth::sign_site_token(&state.cfg.jwt_secret, &w.publish.publish_id, SITE_TOKEN_TTL_HOURS)?;
-    let body = serde_json::json!({ "token": token, "expires_in": SITE_TOKEN_TTL_SECONDS });
+    let token =
+        crate::auth::sign_site_token(&state.cfg.jwt_secret, &w.publish.publish_id, crate::auth::SITE_TOKEN_TTL_HOURS)?;
+    let body =
+        serde_json::json!({ "token": token, "expires_in": (crate::auth::SITE_TOKEN_TTL_HOURS as i64) * 3600 });
     Ok(json_no_cache(&body))
 }
 

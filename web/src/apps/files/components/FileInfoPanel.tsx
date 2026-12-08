@@ -7,11 +7,10 @@ import { formatBytes, formatDateTime } from '@/lib/format'
 import { PERM, permSummary } from '@/lib/perm'
 import { getAccessToken } from '@/store/token'
 import { useAuth } from '@/store/useAuth'
+import { MEDIA_MAX_BYTES } from '@/apps/file/components/FileViewer'
 
 /** 文本预览上限：1MB（超出截断并提示）。 */
 const TEXT_PREVIEW_LIMIT = 1048576
-/** 媒体（pdf/video/audio）预览上限：1GB。 */
-const MEDIA_MAX_SIZE = 1073741824
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'])
 const PDF_EXTS = new Set(['pdf'])
@@ -373,7 +372,7 @@ export default function FileInfoPanel({
     }
     setMediaUrl(null)
     setMediaError(null)
-    if (file.size > MEDIA_MAX_SIZE) {
+    if (file.size > MEDIA_MAX_BYTES) {
       setMediaError('文件过大，无法预览')
       return
     }

@@ -11,7 +11,9 @@
 //! - 孤儿对象 GC 只删「任何 `file_versions` 都不引用」且**落盘超过 24 小时**的 blob，
 //!   避免误删正在上传（已 rename 但 DB 行还没写入）的新对象；
 //! - 版本裁剪永远保留最新 `version_keep` 个版本（当前版本一定是最新的）；
-//! - 目录清理按 `deleted_at` 过期，只动回收站里的行。
+//! - 目录清理按 `deleted_at` 过期，只动回收站里的行；
+//! - 文件编辑锁（`file_locks`）无 TTL，超过 24 小时未释放的自动过期，
+//!   避免遗留锁永久挡住他人编辑（WebDAV 内存锁另有自身超时，不受此影响）。
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -44,6 +46,7 @@ pub fn spawn(state: AppState) {
                     gc_objects = report.gc_objects,
                     gc_tmp = report.gc_tmp,
                     pruned_audits = report.pruned_audits,
+                    expired_locks = report.expired_locks,
                     "后台维护完成"
                 ),
                 Ok(_) => tracing::debug!("后台维护完成（无需要清理的数据）"),
@@ -61,6 +64,7 @@ pub struct Report {
     pub gc_objects: u64,
     pub gc_tmp: u64,
     pub pruned_audits: u64,
+    pub expired_locks: u64,
 }
 
 impl Report {
@@ -71,6 +75,7 @@ impl Report {
             || self.gc_objects > 0
             || self.gc_tmp > 0
             || self.pruned_audits > 0
+            || self.expired_locks > 0
     }
 }
 
@@ -168,6 +173,14 @@ pub async fn run_once(state: &AppState) -> Result<Report, StoreError> {
                 .rows_affected();
     }
 
+    // 5) 编辑锁过期清理：file_locks 无 TTL，遗留锁会永久挡住他人编辑
+    report.expired_locks =
+        sqlx::query("DELETE FROM file_locks WHERE locked_at < now() - interval '24 hours'")
+            .execute(pool)
+            .await
+            .map_err(StoreError::Sqlx)?
+            .rows_affected();
+
     let _ = Audit::log(
         pool,
         None,
@@ -182,6 +195,7 @@ pub async fn run_once(state: &AppState) -> Result<Report, StoreError> {
             "gcObjects": report.gc_objects,
             "gcTmp": report.gc_tmp,
             "prunedAudits": report.pruned_audits,
+            "expiredLocks": report.expired_locks,
         }),
         None,
     )

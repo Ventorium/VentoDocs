@@ -312,21 +312,34 @@ pub async fn list_grants(
     can_manage_grants(&user, &dir).await?;
     let grants = Grants::list_for_directory(pool, id).await?;
     // 附带主体显示名，前端免二次请求
+    // 各主体名查询相互独立，并发解析，避免 N 个授权 N 次串行 RT
+    let names: Vec<String> = grants
+        .iter()
+        .map(|g| {
+            let pool = pool;
+            async move {
+                let name = if g.principal_type == "user" {
+                    Users::get_by_id(pool, g.principal_id)
+                        .await
+                        .ok()
+                        .map(|u| u.display_name)
+                        .unwrap_or_else(|| g.principal_id.to_string())
+                } else {
+                    vk_store::repo::teams::Teams::get(pool, g.principal_id)
+                        .await
+                        .ok()
+                        .map(|t| t.name)
+                        .unwrap_or_else(|| g.principal_id.to_string())
+                };
+                name
+            }
+        })
+        .collect::<futures_util::future::JoinAll<_>>()
+        .await
+        .into_iter()
+        .collect();
     let mut items: Vec<serde_json::Value> = Vec::with_capacity(grants.len());
-    for g in grants.iter() {
-        let name = if g.principal_type == "user" {
-            Users::get_by_id(pool, g.principal_id)
-                .await
-                .ok()
-                .map(|u| u.display_name)
-                .unwrap_or_else(|| g.principal_id.to_string())
-        } else {
-            vk_store::repo::teams::Teams::get(pool, g.principal_id)
-                .await
-                .ok()
-                .map(|t| t.name)
-                .unwrap_or_else(|| g.principal_id.to_string())
-        };
+    for (g, name) in grants.iter().zip(names) {
         items.push(serde_json::json!({
             "id": g.id,
             "directory_id": g.directory_id,

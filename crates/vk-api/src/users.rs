@@ -661,16 +661,3 @@ pub async fn import_ldap(
     Ok(Json(out))
 }
 
-#[derive(Debug, Deserialize, Default)]
-pub struct PageQuery {
-    #[serde(default)]
-    pub limit: Option<u32>,
-    #[serde(default)]
-    pub offset: Option<u32>,
-}
-
-#[allow(dead_code)]
-pub fn page_bounds(q: &PageQuery) -> (u32, u32) {
-    let limit = q.limit.unwrap_or(50).min(200);
-    (limit, q.offset.unwrap_or(0))
-}

@@ -490,8 +490,9 @@ async fn run_next(
 /// - 站点不存在 / 停用 / 目录已删除 → 整站 410 + `Cache-Control: no-store`。
 /// - `/api/` 与 `/_env` 原样放行（公开 API 与环境信息在任意主机头下可用）。
 /// - 未配置域名或非 `{pid}.{domain}` 主机头 → 直接放行。
-/// - 主机头解析顺序：`X-Forwarded-Host`（首值）→ `Host`，均去掉端口并转小写
-///   （适配会重写 Host 的前置代理）。
+/// - 主机头解析顺序：`Host` 优先；`X-Forwarded-Host`（首值）仅在 `trust_proxy`
+///   开启时采信（否则客户端可伪造该头将请求路由到他人发布站点），缺失或空值时
+///   回退 `Host`，均去掉端口并转小写。
 async fn host_publish_route(
     axum::extract::State(state): axum::extract::State<vk_api::AppState>,
     req: axum::extract::Request,
@@ -507,18 +508,23 @@ async fn host_publish_route(
         return run_next(next, req).await;
     };
     let headers = req.headers();
-    let xfh = axum::http::header::HeaderName::from_static("x-forwarded-host");
-    // 主机头候选：X-Forwarded-Host 首值优先，其次 Host（代理可能重写 Host）
+    // 主机头候选：先取可信的 Host；仅当显式声明信任前置代理（trust_proxy）时，
+    // 才允许 X-Forwarded-Host 首值覆盖（未声明时采信该头等于允许客户端自选发布站点）
     let mut host: Option<String> = headers
-        .get(&xfh)
+        .get(axum::http::header::HOST)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
         .map(|s| strip_port(s.trim().to_lowercase()));
-    if host.as_deref().is_none_or(str::is_empty) {
-        host = headers
-            .get(axum::http::header::HOST)
+    if state.cfg.trust_proxy {
+        let xfh = axum::http::header::HeaderName::from_static("x-forwarded-host");
+        let from_proxy = headers
+            .get(&xfh)
             .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
             .map(|s| strip_port(s.trim().to_lowercase()));
+        // 非空才覆盖；缺失/空值保持 Host（兼容重写 Host 但不透传 XFH 的代理部署）
+        if let Some(h) = from_proxy.filter(|s| !s.is_empty()) {
+            host = Some(h);
+        }
     }
     let Some(host) = host else {
         return run_next(next, req).await;

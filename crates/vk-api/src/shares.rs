@@ -357,8 +357,10 @@ pub async fn public_meta(
     let expired = is_expired(&share);
     // 无密码分享：meta 即一次已校验访问（访问计数 + 审计）
     if !expired && share.password_hash.is_none() {
-        let _ = Shares::increment_access(pool, share.id).await;
-        let _ = Audit::log_named(
+        if let Err(e) = Shares::increment_access(pool, share.id).await {
+            tracing::warn!(error = %e, "分享访问计数自增失败");
+        }
+        if let Err(e) = Audit::log_named(
             pool,
             None,
             Some(SHARE_VISITOR),
@@ -369,7 +371,10 @@ pub async fn public_meta(
             serde_json::json!({ "share_id": share.id }),
             None,
         )
-        .await;
+        .await
+        {
+            tracing::warn!(error = %e, "分享访问审计写入失败");
+        }
     }
     // 文件分享附带文件元信息（size/时间/当前版本），供公开预览页头部展示；目录分享为 null。
     let (size, updated_at, current_version) = match &file {
@@ -426,8 +431,10 @@ pub async fn public_verify(
     if !verify_password(&provided, &hash) {
         return Err(DomainError::SharePasswordWrong.into());
     }
-    let _ = Shares::increment_access(pool, share.id).await;
-    let _ = Audit::log_named(
+    if let Err(e) = Shares::increment_access(pool, share.id).await {
+        tracing::warn!(error = %e, "分享访问计数自增失败");
+    }
+    if let Err(e) = Audit::log_named(
         pool,
         None,
         Some(SHARE_VISITOR),
@@ -438,7 +445,10 @@ pub async fn public_verify(
         serde_json::json!({ "share_id": share.id }),
         None,
     )
-    .await;
+    .await
+    {
+        tracing::warn!(error = %e, "分享校验审计写入失败");
+    }
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -533,7 +543,7 @@ pub async fn public_preview(
     let pool = state.db.pool();
     let (share, file) = load_share_file(pool, &token, file_id).await?;
     check_password(&share, &headers)?;
-    let _ = Audit::log_named(
+    if let Err(e) = Audit::log_named(
         pool,
         None,
         Some(SHARE_VISITOR),
@@ -544,7 +554,10 @@ pub async fn public_preview(
         serde_json::json!({ "share_id": share.id }),
         None,
     )
-    .await;
+    .await
+    {
+        tracing::warn!(error = %e, "分享预览审计写入失败");
+    }
     files::deliver_current(&state, &file, false).await
 }
 
@@ -563,7 +576,7 @@ pub async fn public_download(
     if !Shares::try_increment_download(pool, share.id).await? {
         return Err(ApiError::forbidden("下载次数已用尽或分享已失效"));
     }
-    let _ = Audit::log_named(
+    if let Err(e) = Audit::log_named(
         pool,
         None,
         Some(SHARE_VISITOR),
@@ -574,6 +587,9 @@ pub async fn public_download(
         serde_json::json!({ "share_id": share.id }),
         None,
     )
-    .await;
+    .await
+    {
+        tracing::warn!(error = %e, "分享下载审计写入失败");
+    }
     files::deliver_current(&state, &file, true).await
 }
