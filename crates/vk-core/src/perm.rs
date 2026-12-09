@@ -55,10 +55,6 @@ impl Perm {
         Ok(set)
     }
 
-    /// 目录树继承聚合：把当前目录 grants 解析出的权限位合并进累加器。
-    pub fn fold(self, acc: &mut Perm) {
-        *acc |= self;
-    }
 }
 
 /// 目录树权限解析输入（由 store 层查询填充，core 做纯计算）。
@@ -86,12 +82,6 @@ impl DirChain {
     }
 }
 
-/// 创建者/管理员的目录链（无 grants 记录时也恒 ALL）。
-pub fn creator_chain() -> DirChain {
-    DirChain {
-        layers: vec![(Perm::all(), Perm::all())],
-    }
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum PermError {

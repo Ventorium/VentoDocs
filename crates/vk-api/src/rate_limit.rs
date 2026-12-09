@@ -98,11 +98,13 @@ fn rate_limited(retry_after: u64) -> Response {
         }
     })
     .to_string();
+    // Retry-After 与 body 中的 retry_after_seconds 保持一致（此前硬编码 60）
+    let retry_after = retry_after.to_string();
     (
         StatusCode::TOO_MANY_REQUESTS,
         [
             (header::CONTENT_TYPE, "application/json; charset=utf-8"),
-            (header::RETRY_AFTER, "60"),
+            (header::RETRY_AFTER, retry_after.as_str()),
         ],
         body,
     )

@@ -184,8 +184,24 @@ impl Directories {
     /// 回收站中的目录（M1 回收站页面用）。
     pub async fn list_trashed(pool: &PgPool) -> Result<Vec<Directory>> {
         let rows: Vec<DirRow> = sqlx::query_as(&format!(
-            "SELECT {DIR_SELECT} FROM directories WHERE is_trash = TRUE ORDER BY deleted_at DESC"
+            "SELECT {DIR_SELECT} FROM directories
+             WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"
         ))
+        .fetch_all(pool)
+        .await?;
+        Ok(rows.iter().map(to_dir).collect())
+    }
+
+    /// P14：WebDAV 个人挂载点查 —— ROOT 下由该用户直接创建的顶层目录（命中
+    /// (parent_id, created_by) 相关索引，避免拉取整棵根目录列表在内存过滤）。
+    pub async fn list_top_by_creator(pool: &PgPool, creator: Uuid) -> Result<Vec<Directory>> {
+        let rows: Vec<DirRow> = sqlx::query_as(&format!(
+            "SELECT {DIR_SELECT} FROM directories
+             WHERE parent_id = $1 AND created_by = $2 AND deleted_at IS NULL
+             ORDER BY name"
+        ))
+        .bind(ROOT_DIR)
+        .bind(creator)
         .fetch_all(pool)
         .await?;
         Ok(rows.iter().map(to_dir).collect())

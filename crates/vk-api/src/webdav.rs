@@ -424,29 +424,24 @@ async fn top_entries(state: &AppState, user: &DavUser, scope: Scope) -> DResult<
     let pool = state.db.pool();
     match scope {
         Scope::Personal => {
-            let (_root, children) = Directories::list_children(pool, ROOT).await?;
-            let mut out = Vec::new();
-            for e in children {
-                match e {
-                    EntryKind::Directory { directory } => {
-                        if directory.created_by == Some(user.id) {
-                            out.push(TopEntry {
-                                display: directory.name.clone(),
-                                kind: ResKind::Dir,
-                                id: directory.id,
-                            });
-                        }
-                    }
-                    EntryKind::File(f) => {
-                        if f.file.created_by == Some(user.id) {
-                            out.push(TopEntry {
-                                display: f.file.name.clone(),
-                                kind: ResKind::File,
-                                id: f.file.id,
-                            });
-                        }
-                    }
-                }
+            // P14：点查「根目录下由本用户直接创建的顶级目录/文件」，
+            // 不再拉取整棵根目录列表后在内存过滤（created_by 有索引）。
+            let dirs = Directories::list_top_by_creator(pool, user.id).await?;
+            let files = Files::list_top_by_creator(pool, user.id).await?;
+            let mut out = Vec::with_capacity(dirs.len() + files.len());
+            for d in dirs {
+                out.push(TopEntry {
+                    display: d.name,
+                    kind: ResKind::Dir,
+                    id: d.id,
+                });
+            }
+            for f in files {
+                out.push(TopEntry {
+                    display: f.name,
+                    kind: ResKind::File,
+                    id: f.id,
+                });
             }
             Ok(out)
         }
@@ -838,6 +833,14 @@ fn scope_node(scope: Scope) -> DavNode {
 
 async fn proppatch(state: &AppState, user: &DavUser, segs: &[String]) -> DResult<Response> {
     let target = resolve_target(state, user, segs).await?;
+    // 权限门：真实资源（Target::Res）须具备修改权限，否则 403，避免对无写权限资源返回 207。
+    // Root / ScopeRoot 是合成节点，无底层资源可写，保持 207 空 propstat（客户端兼容性）。
+    if let Target::Res(r) = &target {
+        let perms = perms_of(state, user, r).await?;
+        if !perms.contains(Perm::MODIFY_RENAME) {
+            return Err(DavError::forbidden());
+        }
+    }
     let href = match target {
         Target::Root => href_for(&[], true),
         Target::ScopeRoot(s) => href_for(&[s.label().to_string()], true),

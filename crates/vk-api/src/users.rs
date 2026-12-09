@@ -105,7 +105,8 @@ pub async fn create(
             "用户名只能包含字母、数字、下划线、点",
         ));
     }
-    if body.password.len() < 8 {
+    // 按字符（而非字节）计数：中文等多字节密码不应被长度校验误拒
+    if body.password.chars().count() < 8 {
         return Err(ApiError::bad_request("密码至少 8 位"));
     }
     let role = body.role.unwrap_or(Role::User);
@@ -274,7 +275,8 @@ pub async fn set_password(
     Json(body): Json<SetPasswordReq>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin(&user)?;
-    if body.password.len() < 8 {
+    // 按字符（而非字节）计数：中文等多字节密码不应被长度校验误拒
+    if body.password.chars().count() < 8 {
         return Err(ApiError::bad_request("密码至少 8 位"));
     }
     Users::set_password(state.db.pool(), id, &body.password).await?;

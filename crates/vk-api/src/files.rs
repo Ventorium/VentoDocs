@@ -568,12 +568,15 @@ pub async fn meta(
     Path(id): Path<Uuid>,
 ) -> Result<Json<FileOut>, ApiError> {
     let pool = state.db.pool();
-    require_file_perm(pool, &user, id, Perm::READ_PREVIEW).await?;
+    // P13：3 次权限解析合并为 1 次 —— 授权位恒按 is_admin=false 计算（M2.36 语义），
+    // 管理员旁路只作用于 my_perms（resolve_for_file 对管理员本就短路 ALL，结果等价）
+    let granted = Grants::resolve_for_file(pool, user.id, id, false).await?;
+    let perms = if user.is_admin { Perm::all() } else { granted };
+    if !perms.contains(Perm::READ_PREVIEW) {
+        return Err(ApiError::forbidden("无权限执行该操作"));
+    }
     let file = Files::get_meta(pool, id).await?;
     let lock = lock_info(pool, id).await?;
-    let perms = Grants::resolve_for_file(pool, user.id, id, user.is_admin).await?;
-    // M2.36：不含管理员旁路的授权权限位（文件创建者恒为 ALL）
-    let granted = Grants::resolve_for_file(pool, user.id, id, false).await?;
     Ok(Json(FileOut {
         file,
         lock,

@@ -124,29 +124,42 @@ async fn serve_content(
     let mut terminal_dir = segs.is_empty();
     for (i, seg) in segs.iter().enumerate() {
         let last = i == segs.len() - 1;
-        let (_, ch) = match Directories::list_children(pool, cur).await {
+        // P15：逐段点查（先目录后文件，与 list_children 目录优先的顺序一致），
+        // 不再每段路径都拉取整目录列表再内存 find
+        let dir_hit = match Directories::find_child_by_name(pool, cur, seg).await {
             Ok(v) => v,
             Err(e) => {
-                tracing::error!(error = %e, "站点目录列表查询失败");
+                tracing::error!(error = %e, "站点子目录查询失败");
                 return server_error();
             }
         };
-        match find_by_name(&ch, seg) {
-            Some(EntryKind::Directory { directory }) => {
-                cur = directory.id;
+        let file_hit = if dir_hit.is_none() {
+            match Files::find_child_by_name(pool, cur, seg).await {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::error!(error = %e, "站点子文件查询失败");
+                    return server_error();
+                }
+            }
+        } else {
+            None
+        };
+        match (dir_hit, file_hit) {
+            (Some(d), _) => {
+                cur = d.id;
                 if last {
                     terminal_dir = true;
                 }
             }
-            Some(EntryKind::File(f)) => {
+            (None, Some(f)) => {
                 if last {
-                    file = Some(f.clone());
+                    file = Some(FileEntry { file: f, lock: None });
                 } else {
                     // 中段命中文件 → 路径不成立
                     return html_not_found(path);
                 }
             }
-            None => {
+            (None, None) => {
                 // 未命中。M2.29：favicon 请求（favicon.ico / favicon.svg）而站点没有
                 // 对应文件时回退主站 favicon（站点自带 favicon 已在上面按名字命中，不受影响）。
                 let want_favicon = segs
@@ -204,21 +217,16 @@ async fn serve_content(
 /// spa 模式回退：根目录 `index.html`；没有 → 404。
 async fn root_index(state: &AppState, w: &PublishWithDir) -> Response {
     let pool = state.db.pool();
-    let (_, ch) = match Directories::list_children(pool, w.directory.id).await {
-        Ok(v) => v,
+    // P15：点查 index.html（原先拉取整棵根目录列表再内存 find）
+    let idx = match Files::find_child_by_name(pool, w.directory.id, INDEX_NAME).await {
+        Ok(Some(f)) => f,
+        Ok(None) => return html_not_found("/index.html"),
         Err(e) => {
-            tracing::error!(error = %e, "站点根目录列表查询失败");
+            tracing::error!(error = %e, "站点根目录 index 查询失败");
             return server_error();
         }
     };
-    let Some(idx) = ch
-        .iter()
-        .find(|e| matches!(e, EntryKind::File(f) if f.file.name == INDEX_NAME))
-        .and_then(file_of)
-    else {
-        return html_not_found("/index.html");
-    };
-    serve_file(state, pool, idx).await
+    serve_file(state, pool, &FileEntry { file: idx, lock: None }).await
 }
 
 /// `EntryKind::File` → `&FileEntry`；目录返回 None。
@@ -511,30 +519,10 @@ fn parse_segments(path: &str) -> Option<Vec<String>> {
 }
 
 fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            let hi = (b[i + 1] as char).to_digit(16);
-            let lo = (b[i + 2] as char).to_digit(16);
-            if let (Some(h), Some(l)) = (hi, lo) {
-                out.push((h * 16 + l) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn find_by_name<'a>(children: &'a [EntryKind], name: &str) -> Option<&'a EntryKind> {
-    children.iter().find(|e| match e {
-        EntryKind::Directory { directory } => directory.name == name,
-        EntryKind::File(f) => f.file.name == name,
-    })
+    // #12：改用 percent-encoding crate（webdav.rs 亦在用），行为与原手写实现等价
+    percent_encoding::percent_decode_str(s)
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 fn bearer_token(headers: &HeaderMap) -> Option<String> {

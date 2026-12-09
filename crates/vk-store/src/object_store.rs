@@ -97,16 +97,6 @@ impl ObjectStore {
             .map_err(|e| anyhow::anyhow!("对象不存在：{sha256}（{e}）"))
     }
 
-    pub async fn size_of(&self, sha256: &str) -> Option<u64> {
-        tokio::fs::metadata(self.path_for(sha256))
-            .await
-            .ok()
-            .map(|m| m.len())
-    }
-
-    pub fn has(&self, sha256: &str) -> bool {
-        self.path_for(sha256).exists()
-    }
 
     /// 删除单个对象文件（GC 时按引用计数确认后调用）。
     pub async fn remove(&self, sha256: &str) -> Result<()> {

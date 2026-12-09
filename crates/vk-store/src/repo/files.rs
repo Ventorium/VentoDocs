@@ -1,6 +1,6 @@
 //! 文件操作：上传（内容寻址）、版本化保存、下载/预览流、回收站、移动/复制。
 
-use super::{Result, StoreError};
+use super::{ROOT_DIR, Result, StoreError};
 use crate::object_store::UploadResult;
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
@@ -13,6 +13,7 @@ struct FileRow {
     directory_id: Uuid,
     name: String,
     size: i64,
+    sha256: String,
     mime: String,
     current_version: i32,
     created_by: Option<Uuid>,
@@ -90,6 +91,20 @@ impl Files {
         .fetch_optional(pool)
         .await?;
         Ok(r.as_ref().map(to_meta))
+    }
+
+    /// P14：WebDAV 个人挂载点查 —— ROOT 下由该用户直接上传的顶层文件（命中
+    /// (directory_id, created_by) 相关索引，避免拉取整棵根目录列表在内存过滤）。
+    pub async fn list_top_by_creator(pool: &PgPool, creator: Uuid) -> Result<Vec<FileMeta>> {
+        let rows: Vec<FileRow> = sqlx::query_as(&format!(
+            "SELECT {FILE_SELECT} WHERE directory_id = $1 AND created_by = $2 AND deleted_at IS NULL
+             ORDER BY name"
+        ))
+        .bind(ROOT_DIR)
+        .bind(creator)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows.iter().map(to_meta).collect())
     }
 
     /// 上传新文件：对象写入由调用方先完成（内容寻址），此处只登记元数据。
@@ -561,7 +576,8 @@ impl Files {
         }
         let src = to_meta(&row);
         let id = Uuid::now_v7();
-        let sha = sha_of(pool, file_id).await?;
+        // P16：get_row 的 FILE_SELECT 本就带 sha256 列，直接取用，省一次往返
+        let sha = row.sha256;
         // 复制全部版本行到新文件（内容寻址共享对象，仅复制元数据）
         let versions: Vec<VersionRow> = sqlx::query_as(
             "SELECT version, sha256, size, note, created_by, encoding
@@ -785,14 +801,6 @@ impl Files {
         .await
         .map_err(Into::into)
     }
-}
-
-async fn sha_of(pool: &PgPool, file_id: Uuid) -> Result<String> {
-    let (sha,): (String,) = sqlx::query_as("SELECT sha256 FROM files WHERE id = $1")
-        .bind(file_id)
-        .fetch_one(pool)
-        .await?;
-    Ok(sha)
 }
 
 /// 文件名加后缀避免冲突：`a.docx` -> `a (1).docx`

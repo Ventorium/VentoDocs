@@ -183,7 +183,8 @@ pub async fn bootstrap(
     if body.username.trim().is_empty() {
         return Err(ApiError::bad_request("username 不能为空"));
     }
-    if body.password.len() < 8 {
+    // 按字符（而非字节）计数：中文等多字节密码不应被长度校验误拒
+    if body.password.chars().count() < 8 {
         return Err(ApiError::bad_request("密码至少 8 位"));
     }
     let display_name = body.display_name.as_deref().unwrap_or(&body.username);
@@ -232,11 +233,10 @@ pub async fn login(
     let user = Users::get_by_identifier(pool, &body.username)
         .await?
         .ok_or_else(ApiError::unauthorized)?;
-    if user.disabled {
-        return Err(ApiError::forbidden("账号已被禁用，请联系管理员"));
-    }
-    if user.auth_provider == AuthProvider::Ldap {
-        return Err(ApiError::forbidden("LDAP 导入账号暂不支持本地登录"));
+    // 统一返回 401：禁用账号与 LDAP 账号不再返回可区分的 403，
+    // 避免登录接口被用于探测账号是否存在 / 是否被禁用（枚举攻击面）
+    if user.disabled || user.auth_provider == AuthProvider::Ldap {
+        return Err(ApiError::unauthorized());
     }
     let hash = user
         .password_hash
@@ -276,7 +276,6 @@ pub async fn logout(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-/// 当前用户信息。
 /// 当前用户信息 + 个人配额（M2.43）。配额字段供前端做上传前预检；
 /// 真正的准入仍以写接口的服务端校验为准。
 pub async fn me(

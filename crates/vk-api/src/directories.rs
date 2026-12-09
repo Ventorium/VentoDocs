@@ -84,7 +84,10 @@ async fn dir_page(
             EntryKind::File(FileEntry { file, .. }) => file.created_by == Some(user.id),
         });
     }
-    let mut my_perms = Grants::resolve(pool, user.id, dir_id, user.is_admin).await?;
+    // P13：2 次重复权限解析合并为 1 次 —— 授权位恒按 is_admin=false 计算（M2.36 语义），
+    // 管理员旁路只作用于 my_perms（Grants::resolve 对管理员本就短路 ALL，结果等价）
+    let granted = Grants::resolve(pool, user.id, dir_id, false).await?;
+    let mut my_perms = if user.is_admin { Perm::all() } else { granted };
     // 根目录是入口容器：任何登录用户可读并可在根下创建自己的顶级条目（与 require_perm 一致），
     // 否则 UI 会隐藏「新建目录 / 上传文件」按钮，非管理员的个人视图将永远为空。
     if !user.is_admin && dir_id == vk_store::ROOT_DIR {
@@ -93,11 +96,9 @@ async fn dir_page(
     // M2.36：当前目录的授权权限位（不含管理员旁路）——根目录与 require_perm 一致补 RP|CU，
     // 供前端按「实际授权」显隐「新建目录 / 上传文件」等列级操作。
     let granted_perms = if dir_id == vk_store::ROOT_DIR {
-        Grants::resolve(pool, user.id, dir_id, false)
-            .await?
-            .union(Perm::READ_PREVIEW | Perm::CREATE_UPLOAD)
+        granted.union(Perm::READ_PREVIEW | Perm::CREATE_UPLOAD)
     } else {
-        Grants::resolve(pool, user.id, dir_id, false).await?
+        granted
     };
     // M2.36：逐个计算子项的授权权限位（不含管理员旁路；创建者恒为 ALL），
     // 前端右键菜单 / 行内操作据此动态显隐。目录数通常较小，N+1 可接受。

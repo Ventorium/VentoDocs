@@ -1,6 +1,6 @@
 import { useRequest } from 'ahooks'
 import { Lock, PenLine, Save, X } from 'lucide-react'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { client } from '@/api'
 import { EDITOR_EDITABLE_EXT, EDITOR_READONLY_EXT } from '@/components/DocEditor'
 import FileIcon from '@/components/FileIcon'
@@ -115,7 +115,7 @@ const FileDetailPage = ({ fileId, onTitleChange }: Props) => {
   const canEnterEdit = (canOfficeEdit || canTextEdit) && (!lock || isLockOwner)
 
   /** 进入编辑：自己已锁直接编辑；未锁则自动加锁后编辑。 */
-  const doEnterEdit = async () => {
+  const doEnterEdit = useCallback(async () => {
     if (!file || editing || !canEnterEdit) return
     if (isLockOwner) {
       setEditing(true)
@@ -135,12 +135,12 @@ const FileDetailPage = ({ fileId, onTitleChange }: Props) => {
     } finally {
       setEntering(false)
     }
-  }
+  }, [file, editing, canEnterEdit, isLockOwner, refresh])
 
   /** 退出编辑：仅退出编辑模式，不释放锁（窗口关闭时自动释放）。 */
-  const doExitEdit = () => {
+  const doExitEdit = useCallback(() => {
     setEditing(false)
-  }
+  }, [])
 
   // 窗口关闭/离开详情页时，若仍持有自己加的编辑锁则释放，避免遗留锁。
   // 注意：不要求 editing===true —— 保存成功后用户仍处于编辑模式之外但锁
@@ -164,7 +164,10 @@ const FileDetailPage = ({ fileId, onTitleChange }: Props) => {
     loading || !file ? 'loading' : error?.message === 'no-perm' ? 'noPerm' : error ? 'error' : 'ready'
 
   // ── 标题栏右侧动作区（M2.7：替代原工具栏行）────────────────────
-  const titleActionNode = (() => {
+  // P19：useMemo 缓存标题动作区节点——原 IIFE 每次渲染都重建 DOM 元素，
+  // 导致 FilePreview / MarkdownEditor / OfficeView 每次重挂载、内部状态（滚动位置、
+  // 光标、Office 会话）全部丢失
+  const titleActionNode = useMemo(() => {
     if (!file || state !== 'ready') return null
     if (!editing && (canOfficeEdit || canTextEdit)) {
       // M2.8：纯图标 + tooltip（title 承载动作名；被他人锁定时 tooltip 说明原因）
@@ -200,12 +203,12 @@ const FileDetailPage = ({ fileId, onTitleChange }: Props) => {
       )
     }
     return null
-  })()
+  }, [file, state, editing, canOfficeEdit, canTextEdit, canEnterEdit, isOffice, entering, lock, saving, doEnterEdit, doExitEdit])
   useEffect(() => {
     if (!setTitleAction) return
     setTitleAction(titleActionNode)
     return () => setTitleAction(null)
-  })
+  }, [titleActionNode, setTitleAction])
 
   // 内容区内边距按查看器类型自适应（M2.7：无统一 padding）；zip 列表自管理布局
   const contentExtra =
