@@ -15,11 +15,9 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use vk_core::model::PublishedDir;
-use vk_core::perm::Perm;
 use vk_store::repo::audit::Audit;
 use vk_store::repo::directories::Directories;
 use vk_store::repo::files::Files;
-use vk_store::repo::grants::Grants;
 use vk_store::repo::publishes::{Publishes, PublishWithDir};
 
 use crate::auth::AuthUser;
@@ -102,7 +100,7 @@ pub async fn enable(
     let existing = Publishes::get_by_directory(pool, id).await?;
     let password_hash = if body.policy == "login" {
         match password {
-            Some(p) => Some(vk_store::repo::users::hash_password(p)?),
+            Some(p) => Some(vk_store::repo::users::hash_password_async(p).await?),
             None => existing
                 .as_ref()
                 .filter(|e| e.policy == "login")
@@ -178,10 +176,10 @@ pub async fn get(
     Path(id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let pool = state.db.pool();
-    let _dir = Directories::get(pool, id).await?;
-    let have = Grants::resolve(pool, user.id, id, user.is_admin).await?;
-    if !have.contains(Perm::PUBLISH) {
-        return Err(ApiError::forbidden("无权限发布该目录"));
+    let dir = Directories::get(pool, id).await?;
+    // M2.35：查询发布状态为只读，创建者或管理员可查（启用/禁用仍仅限创建者）。
+    if !user.is_admin && dir.created_by != Some(user.id) {
+        return Err(ApiError::forbidden("无权限查询该目录的发布状态"));
     }
     let publish = Publishes::get_by_directory(pool, id).await?;
     let domain = effective_publish_domain(&state);
@@ -296,7 +294,7 @@ pub async fn public_verify_password(
         return Err(ApiError::unauthorized_with("站点尚未设置访问密码，请联系管理员"));
     };
     if body.password.trim().is_empty()
-        || !vk_store::repo::users::verify_password(&body.password, &hash)
+        || !vk_store::repo::users::verify_password_async(&body.password, &hash).await
     {
         return Err(ApiError::unauthorized_with("站点密码错误"));
     }

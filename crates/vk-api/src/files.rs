@@ -489,9 +489,12 @@ pub async fn upload(
     mut multipart: Multipart,
 ) -> Result<Json<FileMeta>, ApiError> {
     let pool = state.db.pool();
-    let have = Grants::resolve(pool, user.id, dir_id, user.is_admin).await?;
-    if !have.contains(Perm::CREATE_UPLOAD) {
-        return Err(ApiError::forbidden("无权限在该目录上传"));
+    // 根目录是入口容器：任意登录用户可在根下上传（与 require_perm 一致）。
+    if dir_id != vk_store::ROOT_DIR {
+        let have = Grants::resolve(pool, user.id, dir_id, user.is_admin).await?;
+        if !have.contains(Perm::CREATE_UPLOAD) {
+            return Err(ApiError::forbidden("无权限在该目录上传"));
+        }
     }
 
     let field = multipart
@@ -943,10 +946,13 @@ pub async fn move_file(
 ) -> Result<Json<FileMeta>, ApiError> {
     let pool = state.db.pool();
     require_file_perm(pool, &user, id, Perm::MOVE_COPY).await?;
-    let have_target =
-        Grants::resolve(pool, user.id, body.target_directory_id, user.is_admin).await?;
-    if !have_target.contains(Perm::CREATE_UPLOAD) {
-        return Err(ApiError::forbidden("无权限在目标目录放置文件"));
+    // 根目录是入口容器：任意登录用户可在根下放文件（与 require_perm 一致）。
+    if body.target_directory_id != vk_store::ROOT_DIR {
+        let have_target =
+            Grants::resolve(pool, user.id, body.target_directory_id, user.is_admin).await?;
+        if !have_target.contains(Perm::CREATE_UPLOAD) {
+            return Err(ApiError::forbidden("无权限在目标目录放置文件"));
+        }
     }
     let meta = Files::move_to(
         pool,
@@ -1010,10 +1016,13 @@ pub async fn copy_file(
 ) -> Result<Json<FileMeta>, ApiError> {
     let pool = state.db.pool();
     require_file_perm(pool, &user, id, Perm::MOVE_COPY).await?;
-    let have_target =
-        Grants::resolve(pool, user.id, body.target_directory_id, user.is_admin).await?;
-    if !have_target.contains(Perm::CREATE_UPLOAD) {
-        return Err(ApiError::forbidden("无权限在目标目录放置文件"));
+    // 根目录是入口容器：任意登录用户可在根下放文件（与 require_perm 一致）。
+    if body.target_directory_id != vk_store::ROOT_DIR {
+        let have_target =
+            Grants::resolve(pool, user.id, body.target_directory_id, user.is_admin).await?;
+        if !have_target.contains(Perm::CREATE_UPLOAD) {
+            return Err(ApiError::forbidden("无权限在目标目录放置文件"));
+        }
     }
     let src = Files::get_meta(pool, id).await?;
     // 配额计入复制发起者（新文件的 created_by）

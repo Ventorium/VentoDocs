@@ -163,16 +163,21 @@ pub async fn publish_guard(req: Request, next: Next) -> Response {
     guard("publish", req, next).await
 }
 
+/// 站点密码门限流键：按真实客户端 IP（调用方经 `vk_api::resolve_client_ip` 解析）。
+fn site_key(client_ip: &str) -> String {
+    format!("site:{client_ip}")
+}
+
 /// 发布站点「密码门」表单 POST（Host 子域名路由里直接调用站点服务，不经过 axum 路由层）。
 /// 返回 `Some(response)` = 已被限流，调用方直接返回；`None` = 放行，由调用方在拿到
 /// 结果后调用 [`record_site_password_result`] 计数。
-pub fn site_password_blocked() -> Option<Response> {
-    blocked(&client_key("site")).map(rate_limited)
+pub fn site_password_blocked(client_ip: &str) -> Option<Response> {
+    blocked(&site_key(client_ip)).map(rate_limited)
 }
 
 /// 记录站点密码门一次尝试结果（仅失败计数，成功清零）。
-pub fn record_site_password_result(success: bool) {
-    let key = client_key("site");
+pub fn record_site_password_result(success: bool, client_ip: &str) {
+    let key = site_key(client_ip);
     if success {
         note_success(&key);
     } else {

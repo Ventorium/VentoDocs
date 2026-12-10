@@ -34,7 +34,7 @@ use vk_store::repo::directories::Directories;
 use vk_store::repo::files::Files;
 use vk_store::repo::grants::Grants;
 use vk_store::repo::ldap;
-use vk_store::repo::users::{Users, verify_password as verify_password_hash};
+use vk_store::repo::users::{Users, verify_password_async};
 
 use crate::AppState;
 use vk_store::ROOT_DIR as ROOT;
@@ -170,6 +170,8 @@ impl DavError {
     }
 }
 
+/// StoreError → WebDAV 状态码映射。与 `error.rs` 中 `From<StoreError> for ApiError`
+/// 有意不同（WebDAV 协议语义，详见 error.rs 对应注释），修改任一侧时请同步核对。
 impl From<StoreError> for DavError {
     fn from(e: StoreError) -> Self {
         let status = match e {
@@ -297,11 +299,10 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<DavUser, 
         true
     } else {
         let verified = match user.auth_provider {
-            AuthProvider::Local => user
-                .password_hash
-                .as_deref()
-                .map(|h| verify_password_hash(&pass, h))
-                .unwrap_or(false),
+            AuthProvider::Local => match user.password_hash.as_deref() {
+                Some(h) => verify_password_async(&pass, h).await,
+                None => false,
+            },
             AuthProvider::Ldap => verify_ldap_password(state, &user, &pass).await,
         };
         if verified {

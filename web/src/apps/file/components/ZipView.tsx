@@ -35,7 +35,7 @@ const ZipView = ({ zipFileId, zipName }: Props) => {
       const { error: err, data: d } = await client.get('/api/v1/files/{id}/zip', {
         params: { id: zipFileId }
       })
-      if (err || !d) throw new Error(err?.message ?? '读取压缩包内容失败')
+      if (err || !d) throw new Error('读取压缩包内容失败')
       return d
     },
     { refreshDeps: [zipFileId] }

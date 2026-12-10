@@ -2,7 +2,7 @@
  * VentoDocs UI Kit（M5 去 antd）：按钮/输入/弹窗/标签页/开关等，全部走 .vd-* CSS 类。
  */
 import { useEffect, useRef, useState } from 'react'
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
 
 /* ---------- 按钮 ---------- */
@@ -58,10 +58,6 @@ export function IconBtn({
 
 export function Input({ className = '', size, ...rest }: Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & { size?: 'sm' }) {
   return <input className={`vd-input ${size === 'sm' ? 'sm' : ''} ${className}`} {...rest} />
-}
-
-export function TextArea({ className = '', ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className={`vd-input ${className}`} {...rest} />
 }
 
 export function Select({ className = '', children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {

@@ -8,7 +8,6 @@ version.workspace = true
 vk-core = { path = "../vk-core" }
 vk-store = { path = "../vk-store" }
 axum = { workspace = true }
-tower = { workspace = true }
 tower-http = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

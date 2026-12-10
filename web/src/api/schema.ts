@@ -28,6 +28,30 @@ export type User = {
   used_bytes: number
 }
 
+/** /api/v1/auth/login 响应的用户（后端 UserPublic；不含 quota/used_bytes）。 */
+export type LoginUser = {
+  id: string
+  username: string
+  display_name: string
+  auth_provider: AuthProvider
+  role: Role
+  disabled: boolean
+  /** 后端 email 为 null 时不序列化。 */
+  email?: string | null
+  created_at: string
+}
+
+/** 团队详情中的成员（后端 teams UserOut：无 email）。 */
+export type TeamMember = {
+  id: string
+  username: string
+  display_name: string
+  role: Role
+  disabled: boolean
+  auth_provider: AuthProvider
+  created_at: string
+}
+
 /** /api/v1/auth/me 与 JWT 中间件注入的当前用户。 */
 export type AuthUser = {
   id: string
@@ -435,7 +459,7 @@ export type SearchHit = {
 export type LoginResp = {
   token: string
   expires_in: number
-  user: User
+  user: LoginUser
 }
 
 export type OkResp = {
@@ -548,7 +572,7 @@ export type AuditListQuery = {
 /** 团队详情（GET /teams/{team_id}?with_members=true）。 */
 export type TeamDetail = {
   team: Team
-  members: User[]
+  members: TeamMember[]
 }
 
 // ---------------- 路由表 ----------------

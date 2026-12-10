@@ -18,7 +18,7 @@ use vk_store::repo::directories::Directories;
 use vk_store::repo::files::Files;
 use vk_store::repo::settings::SystemSettings;
 use vk_store::repo::shares::Shares;
-use vk_store::repo::users::{hash_password, verify_password};
+use vk_store::repo::users::{hash_password_async, verify_password_async};
 
 use crate::settings::SHARE_KEY;
 use crate::AppState;
@@ -163,7 +163,10 @@ pub async fn create(
     if body.password.as_deref().is_some_and(|s| s.trim().is_empty()) {
         return Err(ApiError::bad_request("访问密码不能为空"));
     }
-    let password_hash = password.map(hash_password).transpose()?;
+    let password_hash = match password {
+        Some(p) => Some(hash_password_async(p).await?),
+        None => None,
+    };
 
     let expires_at = match body.expires_in_days {
         None => Some(Utc::now() + Duration::days(DEFAULT_EXPIRE_DAYS)),
@@ -304,7 +307,7 @@ fn is_expired(share: &Share) -> bool {
 }
 
 /// 校验 X-Share-Password 头（无密码分享直接通过）。
-fn check_password(share: &Share, headers: &HeaderMap) -> Result<(), ApiError> {
+async fn check_password(share: &Share, headers: &HeaderMap) -> Result<(), ApiError> {
     let Some(hash) = &share.password_hash else {
         return Ok(());
     };
@@ -312,7 +315,7 @@ fn check_password(share: &Share, headers: &HeaderMap) -> Result<(), ApiError> {
         .get(SHARE_PASSWORD_HEADER)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if !verify_password(provided, hash) {
+    if !verify_password_async(provided, hash).await {
         return Err(DomainError::SharePasswordWrong.into());
     }
     Ok(())
@@ -428,7 +431,7 @@ pub async fn public_verify(
         Some(h) if !h.is_empty() => h.to_string(),
         _ => provided,
     };
-    if !verify_password(&provided, &hash) {
+    if !verify_password_async(&provided, &hash).await {
         return Err(DomainError::SharePasswordWrong.into());
     }
     if let Err(e) = Shares::increment_access(pool, share.id).await {
@@ -472,7 +475,7 @@ pub async fn public_entries(
     if is_expired(&share) {
         return Err(expired_error());
     }
-    check_password(&share, &headers)?;
+    check_password(&share, &headers).await?;
 
     let shared = Directories::get_including_trash(pool, share.resource_id).await?;
     if shared.deleted_at.is_some() {
@@ -542,7 +545,7 @@ pub async fn public_preview(
 ) -> Result<Response, ApiError> {
     let pool = state.db.pool();
     let (share, file) = load_share_file(pool, &token, file_id).await?;
-    check_password(&share, &headers)?;
+    check_password(&share, &headers).await?;
     if let Err(e) = Audit::log_named(
         pool,
         None,
@@ -569,7 +572,7 @@ pub async fn public_download(
 ) -> Result<Response, ApiError> {
     let pool = state.db.pool();
     let (share, file) = load_share_file(pool, &token, file_id).await?;
-    check_password(&share, &headers)?;
+    check_password(&share, &headers).await?;
     if share.preview_only {
         return Err(ApiError::forbidden("该分享仅限预览，禁止下载"));
     }

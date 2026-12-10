@@ -153,6 +153,11 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// StoreError → REST 状态码映射。
+/// 注意：与 `webdav.rs` 中 `From<StoreError> for DavError` 存在**有意**的差异
+/// （WebDAV 协议语义不同，非笔误）：ParentInvalid → 404 vs 409；InTrash → 409 vs
+/// 410 GONE；RootProtected → 400 vs 403；FileLocked → 423（details 可空）vs 423
+/// （带 message）；Migrate/Sqlx → 具体 500 文案 vs 统一 500。修改任一侧时请同步核对。
 impl From<StoreError> for ApiError {
     fn from(e: StoreError) -> Self {
         match e {

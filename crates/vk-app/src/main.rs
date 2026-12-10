@@ -4,6 +4,7 @@
 //! 前端静态资源由 include_dir 在编译期嵌入（与 Docker 部署行为一致）。
 
 use std::net::SocketAddr;
+use axum::extract::ConnectInfo;
 use std::sync::Arc;
 
 use clap::Parser;
@@ -495,6 +496,7 @@ async fn run_next(
 ///   回退 `Host`，均去掉端口并转小写。
 async fn host_publish_route(
     axum::extract::State(state): axum::extract::State<vk_api::AppState>,
+    ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
@@ -565,8 +567,15 @@ async fn host_publish_route(
     let query = req.uri().query().map(|s| s.to_string());
     let hdrs = headers.clone();
     let is_post = method == axum::http::Method::POST;
+    // 站点密码门按真实客户端 IP 计数：复用与审计中间件相同的解析逻辑
+    // （trust_proxy 模式下采信转发头，直连部署只认 TCP 对端）。
+    let client_ip = if is_post {
+        vk_api::resolve_client_ip(peer, &hdrs, state.cfg.trust_proxy)
+    } else {
+        String::new()
+    };
     // 站点密码门 = 公开口令尝试：失败次数限流（与登录/分享同策略）。
-    if is_post && let Some(resp) = vk_api::rate_limit::site_password_blocked() {
+    if is_post && let Some(resp) = vk_api::rate_limit::site_password_blocked(&client_ip) {
         return resp;
     }
     let body = if is_post {
@@ -583,7 +592,7 @@ async fn host_publish_route(
     let resp = vk_api::site::serve_site(&state, &w, &method, &hdrs, &raw_path, query, body).await;
     if is_post {
         let ok = resp.status().is_success() || resp.status() == axum::http::StatusCode::FOUND;
-        vk_api::rate_limit::record_site_password_result(ok);
+        vk_api::rate_limit::record_site_password_result(ok, &client_ip);
     }
     resp
 }

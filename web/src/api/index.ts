@@ -56,14 +56,15 @@ export const client = createFetchClient<OpenAPIs>({
   }
 })
 
-/** 下载文件内容（二进制，绕过 JSON 客户端）。支持 zip 虚拟 id：`zip:<zipFileId>@<条目路径>`。 */
-export async function fetchFileContent(fileId: string): Promise<Response> {
+/** 下载文件内容（二进制，绕过 JSON 客户端）。支持 zip 虚拟 id：`zip:<zipFileId>@<条目路径>`；可传 AbortSignal 取消。 */
+export async function fetchFileContent(fileId: string, signal?: AbortSignal): Promise<Response> {
   const token = getAccessToken()
   const ref = isZipFileId(fileId) ? parseZipFileId(fileId) : null
   const url = ref
     ? `/api/v1/files/${ref.zipFileId}/zip-entry?path=${encodeURIComponent(ref.entryPath)}`
     : `/api/v1/files/${fileId}/content`
   const response = await fetch(url, {
+    signal,
     headers: token ? { Authorization: `Bearer ${token}` } : {}
   })
   if (!response.ok) {

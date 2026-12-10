@@ -88,3 +88,55 @@ pub enum PermError {
     #[error("包含保留权限位（v2 未开放）：{0:?}")]
     ReservedBits(Perm),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_admin_gets_all() {
+        // 管理员旁路：空链也拿全量权限
+        let chain = DirChain::default();
+        assert_eq!(chain.resolve(true), Perm::all());
+    }
+
+    #[test]
+    fn resolve_empty_chain_is_empty() {
+        let chain = DirChain::default();
+        assert_eq!(chain.resolve(false), Perm::empty());
+    }
+
+    #[test]
+    fn resolve_unions_user_and_team_chains() {
+        // user 链与 team 链按位并集，跨层累积
+        let chain = DirChain {
+            layers: vec![
+                (Perm::READ_PREVIEW, Perm::empty()),
+                (Perm::empty(), Perm::DOWNLOAD),
+                (Perm::CREATE_UPLOAD, Perm::DELETE_RESTORE),
+            ],
+        };
+        assert_eq!(
+            chain.resolve(false),
+            Perm::READ_PREVIEW | Perm::DOWNLOAD | Perm::CREATE_UPLOAD | Perm::DELETE_RESTORE
+        );
+    }
+
+    #[test]
+    fn validate_ui_input_accepts_user_configurable() {
+        assert_eq!(Perm::validate_ui_input(0).unwrap(), Perm::empty());
+        assert_eq!(Perm::validate_ui_input(0x3F).unwrap(), Perm::user_configurable());
+    }
+
+    #[test]
+    fn validate_ui_input_rejects_reserved_bits() {
+        assert!(Perm::validate_ui_input(1 << 7).is_err()); // PUBLISH（M2.35 起不可授权）
+        assert!(Perm::validate_ui_input(1 << 8).is_err()); // AGENT_READ（v2 预留）
+        assert!(Perm::validate_ui_input(0x3F | (1 << 7)).is_err());
+    }
+
+    #[test]
+    fn user_configurable_mask_is_six_bits() {
+        assert_eq!(Perm::user_configurable().bits(), 0x3F);
+    }
+}

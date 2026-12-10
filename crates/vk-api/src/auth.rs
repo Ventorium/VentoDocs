@@ -242,7 +242,7 @@ pub async fn login(
         .password_hash
         .as_deref()
         .ok_or_else(ApiError::unauthorized)?;
-    if !vk_store::repo::users::verify_password(&body.password, hash) {
+    if !vk_store::repo::users::verify_password_async(&body.password, hash).await {
         return Err(ApiError::unauthorized());
     }
     // best-effort 记录最后登录时间

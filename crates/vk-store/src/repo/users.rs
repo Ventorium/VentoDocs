@@ -111,7 +111,7 @@ impl Users {
         role: Role,
         email: Option<&str>,
     ) -> Result<User> {
-        let hash = hash_password(password)?;
+        let hash = hash_password_async(password).await?;
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO users (id, username, display_name, password_hash, auth_provider, role, email)
@@ -368,7 +368,7 @@ impl Users {
 
     /// 本地用户重置密码：同时自增 token_version，吊销该用户已签发的全部 token。
     pub async fn set_password(pool: &PgPool, id: Uuid, password: &str) -> Result<()> {
-        let hash = hash_password(password)?;
+        let hash = hash_password_async(password).await?;
         let n = sqlx::query(
             "UPDATE users SET password_hash = $2, token_version = token_version + 1, updated_at = now()
              WHERE id = $1 AND auth_provider = 'local'",
@@ -409,6 +409,23 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
     Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok()
+}
+
+/// 在阻塞线程上哈希口令（argon2id 计算密集，避免占用 tokio 运行时线程）。
+pub async fn hash_password_async(password: &str) -> Result<String> {
+    let p = password.to_string();
+    tokio::task::spawn_blocking(move || hash_password(&p))
+        .await
+        .map_err(|e| StoreError::Internal(e.to_string()))?
+}
+
+/// 在阻塞线程上校验口令（同上）；任务 join 失败按校验失败处理。
+pub async fn verify_password_async(password: &str, hash: &str) -> bool {
+    let p = password.to_string();
+    let h = hash.to_string();
+    tokio::task::spawn_blocking(move || verify_password(&p, &h))
+        .await
+        .unwrap_or(false)
 }
 
 #[cfg(test)]

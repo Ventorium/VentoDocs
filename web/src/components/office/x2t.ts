@@ -20,25 +20,7 @@ interface ConversionResult {
   media: Record<string, string>
 }
 
-interface BinConversionResult {
-  fileName: string
-  data: Uint8Array
-}
-
 type DocumentType = 'word' | 'cell' | 'slide'
-export type SupportedExtension =
-  | 'docx'
-  | 'doc'
-  | 'odt'
-  | 'rtf'
-  | 'txt'
-  | 'xlsx'
-  | 'xls'
-  | 'ods'
-  | 'csv'
-  | 'pptx'
-  | 'ppt'
-  | 'odp'
 
 declare global {
   interface Window {
@@ -347,179 +329,6 @@ class X2TConverter {
   }
 
   /**
-   * 将 bin 格式转换为指定格式并下载
-   */
-  async convertBinToDocumentAndDownload(
-    bin: Uint8Array,
-    originalFileName: string,
-    targetExt = 'DOCX'
-  ): Promise<BinConversionResult> {
-    await this.initialize()
-
-    const sanitizedBase = this.sanitizeFileName(originalFileName).replace(/\.[^/.]+$/, '')
-    const binFileName = `${sanitizedBase}.bin`
-    const outputFileName = `${sanitizedBase}.${targetExt.toLowerCase()}`
-
-    try {
-      // 写入 bin 文件
-      this.x2tModule!.FS.writeFile(`/working/${binFileName}`, bin)
-
-      // 创建转换参数
-      let additionalParams = ''
-      if (targetExt === 'PDF') {
-        additionalParams = '<m_sFontDir>/working/fonts/</m_sFontDir>'
-      }
-
-      const params = this.createConversionParams(
-        `/working/${binFileName}`,
-        `/working/${outputFileName}`,
-        additionalParams
-      )
-
-      this.x2tModule!.FS.writeFile('/working/params.xml', params)
-
-      // 执行转换
-      this.executeConversion('/working/params.xml')
-
-      // 读取生成的文档
-      const result = this.x2tModule!.FS.readFile(`/working/${outputFileName}`)
-
-      // 下载文件
-      // TODO: 完善打印功能
-      this.saveWithFileSystemAPI(result, outputFileName)
-
-      return {
-        fileName: outputFileName,
-        data: result
-      }
-    } catch (error) {
-      throw new Error(`Bin to document conversion failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
-    }
-  }
-
-  /**
-   * 下载文件
-   */
-  private downloadFile(data: Uint8Array, fileName: string): void {
-    const blob = new Blob([new Uint8Array(data)])
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-
-    link.href = url
-    link.download = fileName
-    link.style.display = 'none'
-
-    document.body.appendChild(link)
-    link.click()
-
-    // 清理资源
-    setTimeout(() => {
-      document.body.removeChild(link)
-      URL.revokeObjectURL(url)
-    }, 100)
-  }
-  /**
-   * 根据文件扩展名获取 MIME 类型
-   */
-  private getMimeTypeFromExtension(extension: string): string {
-    const mimeMap: Record<string, string> = {
-      // 文档类型
-      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      doc: 'application/msword',
-      odt: 'application/vnd.oasis.opendocument.text',
-      rtf: 'application/rtf',
-      txt: 'text/plain',
-      pdf: 'application/pdf',
-
-      // 表格类型
-      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      xls: 'application/vnd.ms-excel',
-      ods: 'application/vnd.oasis.opendocument.spreadsheet',
-      csv: 'text/csv',
-
-      // 演示文稿类型
-      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      ppt: 'application/vnd.ms-powerpoint',
-      odp: 'application/vnd.oasis.opendocument.presentation',
-
-      // 图片类型
-      png: 'image/png',
-      jpg: 'image/jpeg',
-      jpeg: 'image/jpeg',
-      gif: 'image/gif',
-      bmp: 'image/bmp',
-      webp: 'image/webp',
-      svg: 'image/svg+xml'
-    }
-
-    return mimeMap[extension.toLowerCase()] || 'application/octet-stream'
-  }
-
-  /**
-   * 获取文件类型描述
-   */
-  private getFileDescription(extension: string): string {
-    const descriptionMap: Record<string, string> = {
-      docx: 'Word Document',
-      doc: 'Word 97-2003 Document',
-      odt: 'OpenDocument Text',
-      pdf: 'PDF Document',
-      xlsx: 'Excel Workbook',
-      xls: 'Excel 97-2003 Workbook',
-      ods: 'OpenDocument Spreadsheet',
-      pptx: 'PowerPoint Presentation',
-      ppt: 'PowerPoint 97-2003 Presentation',
-      odp: 'OpenDocument Presentation',
-      txt: 'Text Document',
-      rtf: 'Rich Text Format',
-      csv: 'CSV File'
-    }
-
-    return descriptionMap[extension.toLowerCase()] || 'Document'
-  }
-
-  /**
-   * 使用现代文件系统 API 保存文件
-   */
-  private async saveWithFileSystemAPI(data: Uint8Array, fileName: string, mimeType?: string): Promise<void> {
-    if (!(window as any).showSaveFilePicker) {
-      this.downloadFile(data, fileName)
-      return
-    }
-    try {
-      // 获取文件扩展名并确定 MIME 类型
-      const extension = fileName.split('.').pop()?.toLowerCase() || ''
-      const detectedMimeType = mimeType || this.getMimeTypeFromExtension(extension)
-
-      // 显示文件保存对话框
-      const fileHandle = await (window as any).showSaveFilePicker({
-        suggestedName: fileName,
-        types: [
-          {
-            description: this.getFileDescription(extension),
-            accept: {
-              [detectedMimeType]: [`.${extension}`]
-            }
-          }
-        ]
-      })
-
-      // 创建可写流并写入数据
-      const writable = await fileHandle.createWritable()
-      await writable.write(data)
-      await writable.close()
-
-      console.log('File saved successfully:', fileName)
-    } catch (error) {
-      if ((error as Error).name === 'AbortError') {
-        console.log('User cancelled the save operation')
-        return
-      }
-      throw error
-    }
-  }
-
-  /**
    * 销毁实例，清理资源
    */
   destroy(): void {
@@ -539,8 +348,6 @@ export const initX2T = () => x2tConverter.initialize()
 export const convertDocument = (file: File) => x2tConverter.convertDocument(file)
 export const convertBinToDocument = (bin: Uint8Array, fileName: string, targetExt?: string) =>
   x2tConverter.convertBinToDocument(bin, fileName, targetExt)
-export const convertBinToDocumentAndDownload = (bin: Uint8Array, fileName: string, targetExt?: string) =>
-  x2tConverter.convertBinToDocumentAndDownload(bin, fileName, targetExt)
 
 // 文件类型常量
 export const oAscFileType = {

@@ -24,7 +24,7 @@ use vk_store::StoreError;
 use vk_store::repo::directories::Directories;
 use vk_store::repo::files::Files;
 use vk_store::repo::publishes::PublishWithDir;
-use vk_store::repo::users::verify_password;
+use vk_store::repo::users::verify_password_async;
 
 use crate::AppState;
 use crate::auth::{sign_site_token, verify_site_token, SITE_TOKEN_TTL_HOURS};
@@ -195,19 +195,28 @@ async fn serve_content(
             .body(Body::empty())
             .unwrap_or_default();
     }
-    let (_, ch) = match Directories::list_children(pool, cur).await {
+    // 点查 index.html（原先拉取整个目录列表再内存 find）；
+    // 仅 file_index 模式且无 index.html 时才需要全量列表生成清单页。
+    let idx = match Files::find_child_by_name(pool, cur, INDEX_NAME).await {
         Ok(v) => v,
         Err(e) => {
-            tracing::error!(error = %e, "站点目录列表查询失败");
+            tracing::error!(error = %e, "站点目录 index 查询失败");
             return server_error();
         }
     };
-    let idx = ch
-        .iter()
-        .find(|e| matches!(e, EntryKind::File(f) if f.file.name == INDEX_NAME))
-        .and_then(file_of);
+    let ch = if idx.is_none() && mode == "file_index" {
+        match Directories::list_children(pool, cur).await {
+            Ok(v) => v.1,
+            Err(e) => {
+                tracing::error!(error = %e, "站点目录列表查询失败");
+                return server_error();
+            }
+        }
+    } else {
+        Vec::new()
+    };
     match (idx, mode) {
-        (Some(f), _) => serve_file(state, pool, f).await,
+        (Some(f), _) => serve_file(state, pool, &FileEntry { file: f, lock: None }).await,
         (None, "spa") => root_index(state, w).await,
         (None, "file_index") => listing_page(path, &ch),
         (None, _) => html_not_found(path),
@@ -227,14 +236,6 @@ async fn root_index(state: &AppState, w: &PublishWithDir) -> Response {
         }
     };
     serve_file(state, pool, &FileEntry { file: idx, lock: None }).await
-}
-
-/// `EntryKind::File` → `&FileEntry`；目录返回 None。
-fn file_of(e: &EntryKind) -> Option<&FileEntry> {
-    match e {
-        EntryKind::File(f) => Some(f),
-        _ => None,
-    }
 }
 
 /// 文件命中 → 内联流式返回（复用 API 交付逻辑：mime / Content-Disposition / 流）。
@@ -286,10 +287,10 @@ async fn password_post(
         // 防御：login 策略必然有密码；没有则提示
         return gate_page(Some("站点尚未设置访问密码，请联系管理员"), path);
     };
-    let ok = extract_password(body)
-        .as_deref()
-        .map(|p| !p.is_empty() && verify_password(p, &hash))
-        .unwrap_or(false);
+    let ok = match extract_password(body).as_deref() {
+        Some(p) if !p.is_empty() => verify_password_async(p, &hash).await,
+        _ => false,
+    };
     if !ok {
         return gate_page(Some("站点密码错误"), path);
     }

@@ -300,6 +300,7 @@ export function useEntryActions(
   // M2.23: ref.file 存在时打开文件级权限管理（file-grants）。
   const openGrants = async (ref: Directory | { id: string; file?: FileMeta }) => {
     let dir: Directory
+    const fileMeta = 'name' in ref ? undefined : ref.file
     if ('name' in ref) {
       dir = ref
     } else {
@@ -312,7 +313,7 @@ export function useEntryActions(
       msg.error('仅目录创建者可管理该目录的授权')
       return
     }
-    if (ref.file) setModal({ type: 'file-grants', file: ref.file, dir })
+    if (fileMeta) setModal({ type: 'file-grants', file: fileMeta, dir })
     else setModal({ type: 'grants', dir })
   }
 

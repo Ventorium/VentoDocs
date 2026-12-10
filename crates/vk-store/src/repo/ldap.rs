@@ -8,14 +8,22 @@
 //! 在线配置（§15 扩展）：配置存于 `ldap_config` 单行表，bind 密码用
 //! AES-256-GCM 加密（密钥 = SHA-256(VIENTO_JWT_SECRET)）；数据库无行时回退环境变量。
 
+use std::time::Duration;
+
 use aes_gcm::aead::Aead;
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use ldap3::LdapConnAsync;
 use ldap3::{LdapConnSettings, SearchEntry, Scope};
 use sha2::{Digest, Sha256};
+use tokio::time::timeout;
 
 use super::users::Users;
 use crate::Db;
+
+/// LDAP 各阶段超时（防止服务端不可达时请求长时间挂起）。
+const LDAP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const LDAP_BIND_TIMEOUT: Duration = Duration::from_secs(5);
+const LDAP_SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// LDAP 连接配置（全部来自环境变量，§15/§16）。
 #[derive(Clone, Debug, serde::Serialize)]
@@ -128,15 +136,19 @@ fn env_flag(key: &str) -> bool {
 /// 连接 LDAP 并执行用户过滤器搜索，返回映射后的条目（不做数据库写入）。
 pub async fn search_users(cfg: &LdapConfig) -> Result<Vec<LdapEntry>, String> {
     let url = cfg.url();
-    let settings = LdapConnSettings::new().set_starttls(cfg.start_tls);
-    let (conn, mut ldap) = LdapConnAsync::with_settings(settings, &url)
+    let settings = LdapConnSettings::new()
+        .set_starttls(cfg.start_tls)
+        .set_conn_timeout(LDAP_CONNECT_TIMEOUT);
+    let (conn, mut ldap) = timeout(LDAP_CONNECT_TIMEOUT, LdapConnAsync::with_settings(settings, &url))
         .await
+        .map_err(|_| format!("连接 LDAP {url} 超时（{LDAP_CONNECT_TIMEOUT:?}）"))?
         .map_err(|e| format!("连接 LDAP {url} 失败: {e}"))?;
     ldap3::drive!(conn);
 
     if !cfg.bind_dn.is_empty() {
-        ldap.simple_bind(&cfg.bind_dn, &cfg.bind_password)
+        timeout(LDAP_BIND_TIMEOUT, ldap.simple_bind(&cfg.bind_dn, &cfg.bind_password))
             .await
+            .map_err(|_| format!("LDAP 绑定超时（{LDAP_BIND_TIMEOUT:?}）"))?
             .map_err(|e| format!("LDAP 绑定失败（检查绑定账号/密码）: {e}"))?;
     }
 
@@ -145,10 +157,13 @@ pub async fn search_users(cfg: &LdapConfig) -> Result<Vec<LdapEntry>, String> {
         cfg.attr_name.as_str(),
         cfg.attr_email.as_str(),
     ];
-    let search_res = ldap
-        .search(&cfg.base_dn, Scope::Subtree, &cfg.user_filter, attrs.as_ref())
-        .await
-        .map_err(|e| format!("LDAP 搜索失败: {e}"))?;
+    let search_res = timeout(
+        LDAP_SEARCH_TIMEOUT,
+        ldap.search(&cfg.base_dn, Scope::Subtree, &cfg.user_filter, attrs.as_ref()),
+    )
+    .await
+    .map_err(|_| format!("LDAP 搜索超时（{LDAP_SEARCH_TIMEOUT:?}）"))?
+    .map_err(|e| format!("LDAP 搜索失败: {e}"))?;
 
     let entries = match search_res.success() {
         Ok((entries, _info)) => entries,
@@ -202,9 +217,12 @@ pub async fn verify_credentials(
         return Ok(false);
     }
     let url = cfg.url();
-    let settings = LdapConnSettings::new().set_starttls(cfg.start_tls);
-    let (conn, mut ldap) = LdapConnAsync::with_settings(settings, &url)
+    let settings = LdapConnSettings::new()
+        .set_starttls(cfg.start_tls)
+        .set_conn_timeout(LDAP_CONNECT_TIMEOUT);
+    let (conn, mut ldap) = timeout(LDAP_CONNECT_TIMEOUT, LdapConnAsync::with_settings(settings, &url))
         .await
+        .map_err(|_| format!("连接 LDAP {url} 超时（{LDAP_CONNECT_TIMEOUT:?}）"))?
         .map_err(|e| format!("连接 LDAP {url} 失败: {e}"))?;
     ldap3::drive!(conn);
 
@@ -212,19 +230,20 @@ pub async fn verify_credentials(
         Some(d) => d.to_string(),
         None => {
             if !cfg.bind_dn.is_empty() {
-                ldap.simple_bind(&cfg.bind_dn, &cfg.bind_password)
+                let res = timeout(LDAP_BIND_TIMEOUT, ldap.simple_bind(&cfg.bind_dn, &cfg.bind_password))
                     .await
-                    .map_err(|e| format!("LDAP 服务账号绑定失败: {e}"))?
-                    .success()
+                    .map_err(|_| format!("LDAP 服务账号绑定超时（{LDAP_BIND_TIMEOUT:?}）"))?
                     .map_err(|e| format!("LDAP 服务账号绑定失败: {e}"))?;
+                res.success().map_err(|e| format!("LDAP 服务账号绑定失败: {e}"))?;
             }
             let escaped = ldap3::ldap_escape(username);
             let filter = format!("(&{}({}={}))", cfg.user_filter, cfg.attr_username, escaped);
             let attrs: [&str; 0] = [];
-            let (entries, _res) = ldap
-                .search(&cfg.base_dn, Scope::Subtree, &filter, &attrs)
+            let res = timeout(LDAP_SEARCH_TIMEOUT, ldap.search(&cfg.base_dn, Scope::Subtree, &filter, &attrs))
                 .await
-                .map_err(|e| format!("LDAP 搜索失败: {e}"))?
+                .map_err(|_| format!("LDAP 搜索超时（{LDAP_SEARCH_TIMEOUT:?}）"))?
+                .map_err(|e| format!("LDAP 搜索失败: {e}"))?;
+            let (entries, _res) = res
                 .success()
                 .map_err(|e| format!("LDAP 搜索失败: {e}"))?;
             let Some(entry) = entries.into_iter().next() else {
@@ -234,9 +253,9 @@ pub async fn verify_credentials(
         }
     };
 
-    let res = ldap
-        .simple_bind(&user_dn, password)
+    let res = timeout(LDAP_BIND_TIMEOUT, ldap.simple_bind(&user_dn, password))
         .await
+        .map_err(|_| format!("LDAP 用户绑定超时（{LDAP_BIND_TIMEOUT:?}）"))?
         .map_err(|e| format!("LDAP 用户绑定失败: {e}"))?;
     let ok = res.rc == 0;
     let _ = ldap.unbind().await;

@@ -132,18 +132,11 @@ pub struct AppState {
     pub share_port: u16,
 }
 
-/// 客户端 IP 中间件：解析 X-Forwarded-For（取首跳）→ X-Real-IP → TCP 对端地址，
-/// 写入审计上下文（`vk_store::repo::audit::scope_client_ip`），审计日志自动记录。
-async fn attach_client_ip(
-    State(state): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    req: Request,
-    next: axum::middleware::Next,
-) -> Response {
-    // 直连部署（默认）不信任转发头：`X-Forwarded-For` 可被客户端随意伪造，
-    // 既污染审计 IP，也能绕过按 IP 的登录/口令限流。
-    let ip = if state.cfg.trust_proxy {
+/// 解析客户端真实 IP：`trust_proxy` 模式下优先 X-Forwarded-For（取首跳），
+/// 其次 X-Real-IP；否则取 TCP 对端地址。审计中间件与发布站点密码门共用，
+/// 保证按 IP 限流与审计日志口径一致。
+pub fn resolve_client_ip(peer: SocketAddr, headers: &HeaderMap, trust_proxy: bool) -> String {
+    if trust_proxy {
         headers
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
@@ -155,7 +148,21 @@ async fn attach_client_ip(
             .unwrap_or_else(|| peer.ip().to_string())
     } else {
         peer.ip().to_string()
-    };
+    }
+}
+
+/// 客户端 IP 中间件：解析真实 IP 并写入审计上下文
+/// （`vk_store::repo::audit::scope_client_ip`），审计日志自动记录。
+async fn attach_client_ip(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    req: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    // 直连部署（默认）不信任转发头：`X-Forwarded-For` 可被客户端随意伪造，
+    // 既污染审计 IP，也能绕过按 IP 的登录/口令限流。
+    let ip = resolve_client_ip(peer, &headers, state.cfg.trust_proxy);
     audit::scope_client_ip(Some(ip), next.run(req)).await
 }
 

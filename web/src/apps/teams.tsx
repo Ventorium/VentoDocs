@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useRequest } from 'ahooks'
 import { CloudUpload, Gauge, KeyRound, MoreHorizontal, Plus, Power, Trash2, Users } from 'lucide-react'
 import { client } from '@/api'
-import type { LdapImportResult, Role, Team, TeamDetail, User } from '@/api/schema'
+import type { LdapImportResult, Role, Team, TeamDetail, TeamMember, User } from '@/api/schema'
 import { Btn, Drawer, Dropdown, IconBtn, Input, Modal, Select, Spin, Switch, Tabs, Tag } from '@/components/ui/kit'
 import type { DropItem } from '@/components/ui/kit'
 import { msg } from '@/components/ui/toast'
@@ -124,7 +124,7 @@ const TeamsPanel = () => {
       const { data } = await client.get('/api/v1/users')
       return (data ?? []) as User[]
     },
-    { ready: !!detailTeam, refreshDeps: [detailTeam?.id, detail?.team.id] },
+    { ready: !!detailTeam, refreshDeps: [detailTeam?.id] },
   )
 
   const doCreate = async () => {
@@ -194,7 +194,7 @@ const TeamsPanel = () => {
     refresh()
   }
 
-  const doRemoveMember = (u: User) => {
+  const doRemoveMember = (u: Pick<TeamMember, 'id' | 'username'>) => {
     if (!detailTeam) return
     setConfirm({
       title: `移除成员 ${u.username}？`,

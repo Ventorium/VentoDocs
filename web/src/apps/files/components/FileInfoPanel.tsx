@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Lock, X } from 'lucide-react'
-import { client } from '@/api'
+import { client, fetchFileContent } from '@/api'
 import { Spin } from '@/components/ui/kit'
 import type { Entry, FileGrantsOut, GrantItem, PublishGetOut, SharedDirOut } from '@/api/schema'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import { PERM, permSummary } from '@/lib/perm'
-import { getAccessToken } from '@/store/token'
 import { useAuth } from '@/store/useAuth'
 import { MEDIA_MAX_BYTES } from '@/apps/file/components/FileViewer'
 
@@ -169,7 +168,6 @@ export default function FileInfoPanel({
   const [mediaError, setMediaError] = useState<string | null>(null)
   const [grantRows, setGrantRows] = useState<GrantRow[] | null>(null)
   const [grantsFailed, setGrantsFailed] = useState(false)
-  const [fileGrantIds, setFileGrantIds] = useState<Set<string>>(new Set())
   const [linkCount, setLinkCount] = useState<number | null>(null)
   // M2.26：目录的网站发布状态（仅目录查询）
   const [pubInfo, setPubInfo] = useState<PublishGetOut | null>(null)
@@ -179,7 +177,6 @@ export default function FileInfoPanel({
   useEffect(() => {
     setGrantRows(null)
     setGrantsFailed(false)
-    setFileGrantIds(new Set())
     if (!entry || !dirId) return
     if (!isCreator) {
       // M2.38：授权列表仅创建者可查（后端 403），非创建者置空、隐藏该区块。
@@ -208,7 +205,7 @@ export default function FileInfoPanel({
     } else if (file) {
       void client
         .get('/api/v1/files/{id}/grants', { params: { id: file.id } })
-        .then(({ error, data }: { error: unknown; data: FileGrantsOut | undefined }) => {
+        .then(({ error, data }: { error: unknown; data: FileGrantsOut | null }) => {
           if (!alive) return
           if (error || !data) {
             setGrantsFailed(true)
@@ -217,7 +214,6 @@ export default function FileInfoPanel({
           const fg = data.file_grants ?? []
           const inherited = data.inherited?.grants ?? []
           const fileKeys = new Set(fg.map((g) => `${g.principal_type}:${g.principal_id}`))
-          setFileGrantIds(new Set(fg.map((g) => g.id)))
           const rows: GrantRow[] = [
             ...fg.map((g): GrantRow => ({
               id: g.id,
@@ -281,7 +277,7 @@ export default function FileInfoPanel({
     if (!rid) return
     void client
       .get('/api/v1/shares', { query: { resource_type: isDir && entry ? 'directory' : 'file', resource_id: rid } })
-      .then(({ error, data }: { error: unknown; data: { shares?: { revoked: boolean; expires_at: string | null }[] } | undefined }) => {
+      .then(({ error, data }: { error: unknown; data: { shares?: { revoked: boolean; expires_at: string | null }[] } | null }) => {
         if (!alive || error || !data) return
         setLinkCount(activeLinkCount(data.shares ?? []))
       })
@@ -301,15 +297,8 @@ export default function FileInfoPanel({
     setImgLoading(true)
     const ctrl = new AbortController()
     let url: string | null = null
-    const token = getAccessToken()
-    fetch(`/api/v1/files/${file.id}/content`, {
-      signal: ctrl.signal,
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error(String(res.status))
-        return res.blob()
-      })
+    fetchFileContent(file.id, ctrl.signal)
+      .then((res) => res.blob())
       .then((blob) => {
         if (ctrl.signal.aborted) return
         url = URL.createObjectURL(blob)
@@ -337,13 +326,8 @@ export default function FileInfoPanel({
     let alive = true
     setTextState({ status: 'loading' })
     const ctrl = new AbortController()
-    const token = getAccessToken()
-    fetch(`/api/v1/files/${file.id}/content`, {
-      signal: ctrl.signal,
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
+    fetchFileContent(file.id, ctrl.signal)
       .then(async (res) => {
-        if (!res.ok) throw new Error(String(res.status))
         const { bytes, truncated } = await readLimited(res, TEXT_PREVIEW_LIMIT)
         if (!alive) return
         if (isBinaryBytes(bytes)) {
@@ -379,15 +363,8 @@ export default function FileInfoPanel({
     setMediaLoading(true)
     const ctrl = new AbortController()
     let url: string | null = null
-    const token = getAccessToken()
-    fetch(`/api/v1/files/${file.id}/content`, {
-      signal: ctrl.signal,
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error(String(res.status))
-        return res.blob()
-      })
+    fetchFileContent(file.id, ctrl.signal)
+      .then((res) => res.blob())
       .then((blob) => {
         if (ctrl.signal.aborted) return
         url = URL.createObjectURL(blob)
