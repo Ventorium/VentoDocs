@@ -14,12 +14,10 @@ chrono = { workspace = true }
 uuid = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
-tracing = { workspace = true }
 argon2 = { workspace = true }
 aes-gcm = { workspace = true }
 rand = { workspace = true }
 hex = { workspace = true }
-futures-util = { workspace = true }
 sha2 = "0.10"
 # async API 无条件可用；TLS 用 rustls+ring（无需系统 OpenSSL）
 ldap3 = { version = "0.12", default-features = false, features = ["tls-rustls-ring"] }

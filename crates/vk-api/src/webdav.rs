@@ -886,11 +886,12 @@ async fn read_file(
             ));
         }
     };
-    let perms = perms_of(state, user, &res).await?;
+    // P1（2026-12-12）：先取元数据、再解析权限（复用 meta，免同一次请求内按主键二次查 files 表）
+    let file = Files::get_meta(state.db.pool(), res.id).await?;
+    let perms = Grants::resolve_for_file_meta(state.db.pool(), user.id, &file, user.is_admin).await?;
     if !perms.contains(Perm::DOWNLOAD) {
         return Err(DavError::forbidden());
     }
-    let file = Files::get_meta(state.db.pool(), res.id).await?;
     deliver(state, &file, headers, head_only).await
 }
 
@@ -988,15 +989,18 @@ fn read_stream<R>(r: R) -> impl Stream<Item = Result<Bytes, io::Error>> + Send +
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
-    futures_util::stream::unfold(r, |mut r| async move {
-        let mut buf = vec![0u8; 256 * 1024];
-        match r.read(&mut buf).await {
+    // P2（2026-12-12 性能审计）：256KiB 缓冲置于 unfold 状态中跨块复用，
+    // 避免每块一次的 256KiB vec 分配。
+    let buf = BytesMut::with_capacity(256 * 1024);
+    futures_util::stream::unfold((r, buf), move |(mut r, mut buf)| async move {
+        buf.clear();
+        match r.read_buf(&mut buf).await {
             Ok(0) => None,
-            Ok(n) => {
-                buf.truncate(n);
-                Some((Ok(Bytes::from(buf)), r))
+            Ok(_) => {
+                let chunk = buf.split_to(buf.len());
+                Some((Ok(chunk.freeze()), (r, buf)))
             }
-            Err(e) => Some((Err(e), r)),
+            Err(e) => Some((Err(e), (r, buf))),
         }
     })
 }

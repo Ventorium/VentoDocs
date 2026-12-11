@@ -20,7 +20,7 @@ import {
   PdfEmbed,
   readCapped,
   TextPre
-} from './FileViewer'
+} from '@/components/FileViewer'
 
 type FilePreviewProps = {
   file: FileMeta

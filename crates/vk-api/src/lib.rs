@@ -49,7 +49,8 @@ pub struct Config {
     /// 后台清理任务间隔分钟数（0 = 关闭）。
     pub janitor_interval_minutes: u64,
     pub publish_domain: Option<String>,
-    /// 在线编辑器静态资源目录（`VENTO_EDITOR_DIST`，默认 `editor-dist`，相对进程 CWD）。
+    /// 在线编辑器静态资源目录（`VIENTO_EDITOR_DIST`，旧名 `VENTO_EDITOR_DIST` 仍兼容，
+    /// 默认 `editor-dist`，相对进程 CWD）。
     pub editor_dist: std::path::PathBuf,
     /// 编辑器目录就绪（含 index.html）；false 时前端不展示编辑功能。
     pub editor_available: bool,
@@ -80,7 +81,8 @@ impl Config {
             publish_domain: std::env::var("VIENTO_PUBLISH_DOMAIN")
                 .ok()
                 .filter(|s| !s.trim().is_empty()),
-            editor_dist: std::env::var("VENTO_EDITOR_DIST")
+            editor_dist: std::env::var("VIENTO_EDITOR_DIST")
+                .or_else(|_| std::env::var("VENTO_EDITOR_DIST")) // 旧名回退（2026-12-12 架构审计：前缀统一 VIENTO_）
                 .ok()
                 .filter(|s| !s.trim().is_empty())
                 .map(std::path::PathBuf::from)
@@ -116,10 +118,14 @@ impl Config {
 }
 
 fn env_u64(key: &str, default: u64) -> u64 {
-    std::env::var(key)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
+    match std::env::var(key) {
+        Ok(v) => v.parse().unwrap_or_else(|_| {
+            // 2026-12-12 架构审计：配置值非数字时显式告警，避免拼写错误被静默回退默认值
+            tracing::warn!(key, value = %v, default, "环境变量不是数字，已回退默认值");
+            default
+        }),
+        Err(_) => default,
+    }
 }
 
 /// 全局应用状态。

@@ -22,7 +22,7 @@ import {
   PdfEmbed,
   readCapped,
   TextPre,
-} from '@/apps/file/components/FileViewer'
+} from '@/components/FileViewer'
 import { formatBytes, formatTime } from '@/lib/format'
 import { fileTypeInfo } from '@/lib/fileType'
 import { Btn, Empty, Spin } from '@/components/ui/kit'

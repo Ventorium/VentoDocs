@@ -561,7 +561,10 @@ pub async fn public_preview(
     {
         tracing::warn!(error = %e, "分享预览审计写入失败");
     }
-    files::deliver_current(&state, &file, false).await
+    let mut resp = files::deliver_current(&state, &file, false).await?;
+    // 安全（2026-12-12 审计）：公开预览中 HTML 类存储 MIME 强制附件，防同源存储型 XSS
+    files::force_attachment_for_html_svg(&mut resp, &file);
+    Ok(resp)
 }
 
 /// 公开下载：计数原子 +1；preview_only → 403；用尽 → 403。

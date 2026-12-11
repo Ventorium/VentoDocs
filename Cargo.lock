@@ -2784,7 +2784,6 @@ name = "vk-api"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "argon2",
  "axum",
  "base64",
  "bytes",
@@ -2796,7 +2795,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
- "thiserror",
  "tokio",
  "tower-http",
  "tracing",
@@ -2820,7 +2818,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vk-api",
- "vk-core",
  "vk-store",
 ]
 
@@ -2844,7 +2841,6 @@ dependencies = [
  "anyhow",
  "argon2",
  "chrono",
- "futures-util",
  "hex",
  "ldap3",
  "rand",
@@ -2854,7 +2850,6 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
- "tracing",
  "uuid",
  "vk-core",
 ]

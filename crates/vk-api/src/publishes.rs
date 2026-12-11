@@ -384,7 +384,10 @@ pub async fn public_preview(
     if !(fdir.id == root.id || fdir.path.starts_with(&root.path)) {
         return Err(ApiError::forbidden("超出发布范围"));
     }
-    files::deliver_current(&state, &file, false).await
+    let mut resp = files::deliver_current(&state, &file, false).await?;
+    // 安全（2026-12-12 审计）：公开预览中 HTML 类存储 MIME 强制附件，防同源存储型 XSS
+    files::force_attachment_for_html_svg(&mut resp, &file);
+    Ok(resp)
 }
 
 /// 公开站点文件下载。

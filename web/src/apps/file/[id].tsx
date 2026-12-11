@@ -13,7 +13,7 @@ import { parseZipFileId } from '@/lib/zipEntry'
 import { useAuth } from '@/store/useAuth'
 import { TitleActionContext } from '@/shell/Window'
 import FilePreview from './components/FilePreview'
-import { classifyFile, isTextFamily, MAX_TEXT_BYTES } from './components/FileViewer'
+import { classifyFile, isTextFamily, MAX_TEXT_BYTES } from '@/components/FileViewer'
 import ZipView from './components/ZipView'
 
 type Props = {

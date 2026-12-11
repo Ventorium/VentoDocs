@@ -9,9 +9,9 @@ use std::task::{Context, Poll};
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Multipart, Path, Query, State};
-use axum::http::header;
+use axum::http::{header, HeaderValue};
 use axum::response::Response;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
@@ -39,6 +39,22 @@ async fn require_file_perm(
     need: Perm,
 ) -> Result<(), ApiError> {
     let have = Grants::resolve_for_file(pool, user.id, file_id, user.is_admin).await?;
+    if have.contains(need) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("无权限执行该操作"))
+    }
+}
+
+/// P1（2026-12-12 性能审计）：调用方已取回 `FileMeta` 时的权限校验重载，
+/// 复用 meta 中的 directory_id/created_by，免第二次主键回查（与 require_file_perm 语义一致）。
+async fn require_file_perm_meta(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    file: &FileMeta,
+    need: Perm,
+) -> Result<(), ApiError> {
+    let have = Grants::resolve_for_file_meta(pool, user.id, file, user.is_admin).await?;
     if have.contains(need) {
         Ok(())
     } else {
@@ -205,7 +221,7 @@ fn pct_rfc5987(s: &str) -> String {
     out
 }
 
-fn content_disposition(name: &str, download: bool) -> String {
+pub(super) fn content_disposition(name: &str, download: bool) -> String {
     // 头值安全：剔除控制字符（含 CR/LF，防头注入 / 非法头值导致 500）、引号与反斜杠。
     let ascii_fallback: String = name
         .chars()
@@ -222,19 +238,36 @@ fn content_disposition(name: &str, download: bool) -> String {
     }
 }
 
+/// 安全（2026-12-12 审计）：公开端点强制附件下载。
+/// 存储的 MIME 为 HTML 类（text/html / image/svg+xml）时，inline 交付会让浏览器
+/// 在同源上下文执行文件内脚本（存储型 XSS）；此处覆盖 Content-Disposition 为
+/// attachment。仅由 shares/publishes 的公开预览端点调用——站内前端预览走
+/// fetch→blob 自行渲染，不依赖 inline，认证内容路径（M2.29）语义不变。
+pub(super) fn force_attachment_for_html_svg(resp: &mut Response, file: &FileMeta) {
+    let mime = file.mime.split(';').next().unwrap_or("").trim();
+    if mime == "text/html" || mime == "image/svg+xml" {
+        if let Ok(v) = HeaderValue::from_str(&content_disposition(&file.name, true)) {
+            resp.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+        }
+    }
+}
+
 /// 把 tokio::fs::File 切成 256KiB 字节流。
 fn file_stream(file: tokio::fs::File) -> impl Stream<Item = Result<Bytes, io::Error>> {
     let reader = tokio::io::BufReader::new(file);
-    futures_util::stream::unfold(reader, move |mut reader| async move {
-        let mut buf = vec![0u8; 256 * 1024];
-        match reader.read(&mut buf).await {
+    // P2（2026-12-12 性能审计）：256KiB 缓冲置于 unfold 状态中跨块复用，
+    // 避免每块一次的 256KiB vec 分配。
+    let buf = BytesMut::with_capacity(256 * 1024);
+    futures_util::stream::unfold((reader, buf), move |(mut reader, mut buf)| async move {
+        buf.clear();
+        match reader.read_buf(&mut buf).await {
             Ok(0) => None,
-            Ok(n) => {
-                buf.truncate(n);
-                Some((Ok(Bytes::from(buf)), reader))
+            Ok(_) => {
+                let chunk = buf.split_to(buf.len());
+                Some((Ok(chunk.freeze()), (reader, buf)))
             }
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => None,
-            Err(e) => Some((Err(e), reader)),
+            Err(e) => Some((Err(e), (reader, buf))),
         }
     })
 }
@@ -571,14 +604,17 @@ pub async fn meta(
     Path(id): Path<Uuid>,
 ) -> Result<Json<FileOut>, ApiError> {
     let pool = state.db.pool();
+    // P1（2026-12-12 性能审计）：先取元数据、再用 meta 做权限解析，同一行只查一次。
+    // （get_meta 无回收站过滤，与先权限后元数据的旧顺序在任何情况下行为一致：
+    //  文件不存在 → 404；无权限 → 403；有权限 → 200。）
+    let file = Files::get_meta(pool, id).await?;
     // P13：3 次权限解析合并为 1 次 —— 授权位恒按 is_admin=false 计算（M2.36 语义），
     // 管理员旁路只作用于 my_perms（resolve_for_file 对管理员本就短路 ALL，结果等价）
-    let granted = Grants::resolve_for_file(pool, user.id, id, false).await?;
+    let granted = Grants::resolve_for_file_meta(pool, user.id, &file, false).await?;
     let perms = if user.is_admin { Perm::all() } else { granted };
     if !perms.contains(Perm::READ_PREVIEW) {
         return Err(ApiError::forbidden("无权限执行该操作"));
     }
-    let file = Files::get_meta(pool, id).await?;
     let lock = lock_info(pool, id).await?;
     Ok(Json(FileOut {
         file,
@@ -612,9 +648,10 @@ pub async fn content(
     } else {
         Perm::READ_PREVIEW
     };
-    require_file_perm(pool, &user, id, need).await?;
-
+    // P1（2026-12-12）：先取元数据、再校验权限，同一行只查一次（行为与旧顺序一致）。
     let file = Files::get_meta(pool, id).await?;
+    require_file_perm_meta(pool, &user, &file, need).await?;
+
     let (sha, _encoding) = match q.version {
         Some(v) => Files::version_ref(pool, id, v).await?,
         None => Files::current_ref(pool, id).await?,
@@ -682,8 +719,9 @@ pub async fn save(
     mut multipart: Multipart,
 ) -> Result<Json<FileMeta>, ApiError> {
     let pool = state.db.pool();
-    require_file_perm(pool, &user, id, Perm::MODIFY_RENAME).await?;
+    // P1（2026-12-12）：先取元数据、再校验权限，同一行只查一次（行为与旧顺序一致）。
     let file = Files::get_meta(pool, id).await?;
+    require_file_perm_meta(pool, &user, &file, Perm::MODIFY_RENAME).await?;
     lock_precheck(pool, &user, id).await?;
     // 配额按文件所有者计：新版本会替换当前版本，旧大小先抵扣
     let owner = file.created_by.unwrap_or(user.id);

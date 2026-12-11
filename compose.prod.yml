@@ -1,6 +1,7 @@
 # 生产部署：单二进制（内嵌前端）+ PostgreSQL 16 + Redis 7。
 # 用法：
-#   1. cp .env.example .env 并按需修改（至少 VIENTO_JWT_SECRET）
+#   1. cp .env.example .env 并按需修改（至少 VIENTO_JWT_SECRET；
+#      数据库默认凭据为 vento/vento，生产环境请在 .env 中设置 POSTGRES_USER / POSTGRES_PASSWORD 覆盖）
 #   2. 可选：bash scripts/fetch-editor.sh 拉取在线编辑器资源到 ./editor-dist
 #   3. docker build -t vento:latest .
 #   4. docker compose -f compose.prod.yml up -d
@@ -10,13 +11,14 @@ services:
     image: postgres:16
     container_name: vento-pg
     environment:
-      POSTGRES_USER: vento
-      POSTGRES_PASSWORD: vento
+      # 2026-12-12 安全审计：凭据改为可覆盖（默认值保持向后兼容，生产请通过 .env 覆盖）
+      POSTGRES_USER: ${POSTGRES_USER:-vento}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vento}
       POSTGRES_DB: vento
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vento"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vento}"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -45,8 +47,8 @@ services:
         condition: service_healthy
     env_file: .env
     environment:
-      # 容器内网络：覆盖 .env 中面向宿主机的地址
-      VIENTO_DB_URL: postgres://vento:vento@pg:5432/vento
+      # 容器内网络：覆盖 .env 中面向宿主机的地址（凭据与 pg 服务同一变量，保持一致）
+      VIENTO_DB_URL: postgres://${POSTGRES_USER:-vento}:${POSTGRES_PASSWORD:-vento}@pg:5432/vento
       VIENTO_REDIS_URL: redis://redis:6379
       VIENTO_BIND_ADDR: 0.0.0.0:8080
       VIENTO_DATA_DIR: /data

@@ -6,7 +6,7 @@ import type { Entry, FileGrantsOut, GrantItem, PublishGetOut, SharedDirOut } fro
 import { formatBytes, formatDateTime } from '@/lib/format'
 import { PERM, permSummary } from '@/lib/perm'
 import { useAuth } from '@/store/useAuth'
-import { MEDIA_MAX_BYTES } from '@/apps/file/components/FileViewer'
+import { MEDIA_MAX_BYTES } from '@/components/FileViewer'
 
 /** 文本预览上限：1MB（超出截断并提示）。 */
 const TEXT_PREVIEW_LIMIT = 1048576

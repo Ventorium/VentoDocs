@@ -18,7 +18,7 @@ const WEB_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../web/dist");
 #[command(name = "vento", version, about = "VentoDocs 文档管理系统")]
 struct Cli {
     /// 监听地址（环境变量 VIENTO_BIND_ADDR 优先于该默认值）
-    #[arg(long, default_value = "0.0.0.0:8080")]
+    #[arg(long, default_value = "0.0.0.0:8080", env = "VIENTO_BIND_ADDR")]
     bind: SocketAddr,
 }
 
@@ -80,8 +80,10 @@ fn static_mime(path: &str) -> &'static str {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+    // 2026-12-12 架构审计：先加载 .env 再解析 CLI，使 .env 里的 VIENTO_BIND_ADDR 生效
+    // （真实环境变量仍优先于 .env；命令行 --bind 优先于环境变量）。
     load_dotenv();
+    let cli = Cli::parse();
 
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,sqlx=warn"));
@@ -99,7 +101,8 @@ async fn main() -> anyhow::Result<()> {
     objects.ensure_dirs().await?;
 
     // M2.24：分享端口——第二监听，独立端口服务同一应用（/s/{token} 分享链接对外）。
-    // 端口优先级：system_settings.share.port（管理端可改）> VENTO_SHARE_PORT > 8090；
+    // 端口优先级：system_settings.share.port（管理端可改）> VIENTO_SHARE_PORT
+    // （旧名 VENTO_SHARE_PORT 仍兼容）> 8090；
     // 修改端口需重启服务生效（管理端设置页有提示）。
     let share_port: u16 =
         vk_store::repo::settings::SystemSettings::get(db.pool(), vk_api::settings::SHARE_KEY)
@@ -107,7 +110,9 @@ async fn main() -> anyhow::Result<()> {
             .and_then(|v| v.get("port").and_then(serde_json::Value::as_u64))
             .and_then(|p| u16::try_from(p).ok())
             .or_else(|| {
-                std::env::var("VENTO_SHARE_PORT")
+                // 2026-12-12 架构审计：前缀统一为 VIENTO_；旧名 VENTO_SHARE_PORT 保留回退
+                std::env::var("VIENTO_SHARE_PORT")
+                    .or_else(|_| std::env::var("VENTO_SHARE_PORT"))
                     .ok()
                     .and_then(|v| v.parse().ok())
             })
@@ -206,7 +211,7 @@ async fn shutdown_signal() {
 /// 前端静态资源 + 在线编辑器：
 ///
 /// - `/`、`/assets/*` 等：编译期内嵌的 SPA 产物。
-/// - `/document`、`/document/{*path}`：从磁盘目录 `editor-dist/`（`VENTO_EDITOR_DIST`）
+/// - `/document`、`/document/{*path}`：从磁盘目录 `editor-dist/`（`VIENTO_EDITOR_DIST`，旧名 `VENTO_EDITOR_DIST` 兼容）
 ///   按文件服务；目录缺失时返回 404 JSON（编辑功能静默不可用，SPA 照常）。
 ///
 /// 关于 COOP/COEP：曾为启用跨源隔离（SharedArrayBuffer → WASM 多线程）在顶层文档与

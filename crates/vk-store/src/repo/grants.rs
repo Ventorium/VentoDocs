@@ -4,6 +4,7 @@ use super::{ROOT_DIR, Result, StoreError};
 use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
+use vk_core::model::FileMeta;
 use vk_core::perm::{DirChain, Perm};
 
 pub struct Grants;
@@ -263,6 +264,32 @@ impl Grants {
         .await?;
         let (directory_id, created_by) =
             row.ok_or_else(|| StoreError::NotFound(format!("文件 {file_id}")))?;
+        Self::resolve_for_file_core(pool, user_id, file_id, directory_id, created_by).await
+    }
+
+    /// P1（2026-12-12 性能审计）：调用方手里已有 `get_meta` 取回的 `FileMeta`，
+    /// 直接复用其 `directory_id` / `created_by`，免去按主键回查 files 表的第二次行查询
+    /// （meta/content/save/DAV-GET 热路径原本「权限解析 + 元数据」各查一次同一行）。
+    pub async fn resolve_for_file_meta(
+        pool: &PgPool,
+        user_id: Uuid,
+        file: &FileMeta,
+        is_admin: bool,
+    ) -> Result<Perm> {
+        if is_admin {
+            return Ok(Perm::all());
+        }
+        Self::resolve_for_file_core(pool, user_id, file.id, file.directory_id, file.created_by)
+            .await
+    }
+
+    async fn resolve_for_file_core(
+        pool: &PgPool,
+        user_id: Uuid,
+        file_id: Uuid,
+        directory_id: Uuid,
+        created_by: Option<Uuid>,
+    ) -> Result<Perm> {
         // M2.36：文件创建者恒等于 ALL（与目录创建者规则对齐）
         if created_by == Some(user_id) {
             return Ok(Perm::all());
@@ -284,7 +311,9 @@ impl Grants {
         if let Some(v) = file_union {
             return Ok(Perm::from_bits_retain(v as u16));
         }
-        Self::resolve(pool, user_id, directory_id, is_admin).await
+        // 两个入口（resolve_for_file / resolve_for_file_meta）均已在 is_admin 时短路返回
+        // Perm::all()，此处 is_admin 恒为 false，与重构前行为一致。
+        Self::resolve(pool, user_id, directory_id, false).await
     }
 }
 
