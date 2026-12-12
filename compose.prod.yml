@@ -53,7 +53,7 @@ services:
       VIENTO_BIND_ADDR: 0.0.0.0:8080
       VIENTO_DATA_DIR: /data
       # 在线编辑器资源（可选）：挂载了 editor-dist 才生效
-      VENTO_EDITOR_DIST: /editor-dist
+      VIENTO_EDITOR_DIST: /editor-dist
     volumes:
       - ./data:/data
       # 可选：不挂则在线编辑功能自动降级（前端提示“在线编辑器未部署”）

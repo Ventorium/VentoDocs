@@ -283,7 +283,11 @@ pub async fn list_trashed(
         .into_iter()
         .map(|d| {
             let ids = Directories::parse_id_path(&d.path);
-            let parent_chain: Vec<Uuid> = ids.iter().take(ids.len().saturating_sub(1)).copied().collect();
+            let parent_chain: Vec<Uuid> = ids
+                .iter()
+                .take(ids.len().saturating_sub(1))
+                .copied()
+                .collect();
             TrashedDirectory {
                 original_path: Directories::render_id_path(&parent_chain, &names),
                 directory: d,
@@ -316,23 +320,21 @@ pub async fn list_grants(
     // 各主体名查询相互独立，并发解析，避免 N 个授权 N 次串行 RT
     let names: Vec<String> = grants
         .iter()
-        .map(|g| {
-            let pool = pool;
-            async move {
-                let name = if g.principal_type == "user" {
-                    Users::get_by_id(pool, g.principal_id)
-                        .await
-                        .ok()
-                        .map(|u| u.display_name)
-                        .unwrap_or_else(|| g.principal_id.to_string())
-                } else {
-                    vk_store::repo::teams::Teams::get(pool, g.principal_id)
-                        .await
-                        .ok()
-                        .map(|t| t.name)
-                        .unwrap_or_else(|| g.principal_id.to_string())
-                };
-                name
+        // 2026-12-13 夜间自检 run 5：clippy 1.100 redundant_locals / let_and_return
+        // （&PgPool 为 Copy，直接捕获；if 表达式直接返回，行为不变）
+        .map(|g| async move {
+            if g.principal_type == "user" {
+                Users::get_by_id(pool, g.principal_id)
+                    .await
+                    .ok()
+                    .map(|u| u.display_name)
+                    .unwrap_or_else(|| g.principal_id.to_string())
+            } else {
+                vk_store::repo::teams::Teams::get(pool, g.principal_id)
+                    .await
+                    .ok()
+                    .map(|t| t.name)
+                    .unwrap_or_else(|| g.principal_id.to_string())
             }
         })
         .collect::<futures_util::future::JoinAll<_>>()

@@ -1675,3 +1675,87 @@ node /tmp/pw-check/m231-trash-name.mjs   # 20 项，自包含自建测试目录�
 | `pnpm -C web build` + `tsc -p tsconfig.app.json` | 通过；仅 4 个历史文件 7 个错误，无新增 |
 | UI 冒烟（8080，Playwright） | 左栏 CTA 可见 **159×49px**，文案「挂载到本地 / WebDAV 使用说明」，点击打开弹窗；顶栏插头仍可打开；复制 toast 正常；**0 pageerror** |
 | 部署 | 重建 Rust 嵌体并重启，pid **1587307**，8080/8090 = 200 |
+
+### 2026-12-13 (UTC+8) 夜间自检 run 5：全仓三向审计（架构/性能/安全）双审修复
+
+**任务**：夜间自检 run 5（采样 2026-12-12T20:25Z）：全仓只读审计，架构 / 性能 / 安全各一个 subagent，随后双审（A = 正确性，B = 回归）。小而低风险的发现当轮修复并实测验证；较大发现记入延迟 backlog（附修正后的修复方案）；两项发现附理由驳回。同提交机械修复 HEAD 既有质量门漂移（clippy 0.1.100 新 lint 3 处 + fmt 漂移 11 文件，均行为不变）与文档漂移 1 处。
+
+**审计判定**：架构 6 项（双审全部确认，全部修复，11 处编辑点）；性能 10 项 → 采纳 3（P1/P2/P3）、延迟 6（P4–P6、P8–P10）、驳回 1（P7，有意设计）；安全 4 项 → 采纳 3（S1/S2/S4）、驳回 1（S3，sqlx 0.8.6 `Error: Display` 仅 `M` 可访问，vendored `sqlx-postgres-0.8.6/src/error.rs:157-161`）。
+
+**改动**：
+
+安全（3 项）：
+
+| 项 | 文件 | 改动 |
+|---|---|---|
+| S1 | `crates/vk-store/src/repo/files.rs` | 已入回收站文件的版本读取：`list_versions` → `Ok(Vec::new())`；`version_ref`/`version_size` → `NotFound("文件 {file_id} 已删除")`。双审判定：A 建议 409，采用 B 的 404/空列表语义（与既有回收站读路径先例一致；B 确认无调用方依赖已删除文件的版本可读） |
+| S2 | `crates/vk-app/src/main.rs`（+ `.env.example` 示例行、`docs/05-deployment.md` 环境变量表行） | 新增 `VIENTO_SHARE_BIND_ADDR`（仅 IP、不含端口，默认 `0.0.0.0`），分享监听 = `SocketAddr::new(share_ip, share_port)`；A 的「复用主监听 IP」方案被否（会破坏分享页 LAN 可达性）；端口仍取自 `VIENTO_SHARE_PORT`（legacy `VENTO_SHARE_PORT` 回退保留），同端口跳过与绑定失败 warn 逻辑不变 |
+| S4 | `crates/vk-store/src/object_store.rs`（新增 `pub fn object_dir()`）+ `crates/vk-api/src/janitor.rs`（`cleanup_stale_uploads`） | 旧代码经 `path_for` 反推目录层级有误，`gc_tmp` 恒为 0；改为直接扫描 object_dir 顶层 `.upload-*` 前缀、仅清 >24h（`GC_MIN_AGE_HOURS`）条目 |
+
+性能（3 项）：
+
+| 项 | 文件 | 改动 |
+|---|---|---|
+| P1 | `web/src/components/office/x2t.ts` | WASM MEMFS 泄漏清理：`readMediaFiles` readFile 后立即 `unlinkQuiet`（Blob 持有独立字节副本）；`convertDocument`/`convertBinToDocument` 提升 `sanitizedName`/`inputPath`/`outputPath` 并在 `finally` unlink（bin + output）。严格不清理 `/working/themes`、`/working/fonts`、`/working/params.xml`；不做 blob revoke |
+| P2 | `crates/vk-store/src/repo/files.rs` `current_ref(pool, &FileMeta)` + 4 调用点 | 复用已取出的 `FileMeta`（省一次主键查询）；带 deleted 守卫 → 404「文件 {id} 已删除」（B 回归审查要求保留 INNER JOIN/deleted 语义）；0 版本行 → 404「文件 {id} 的当前版本不存在」（原先 500，良性收紧）；`bind(file.current_version as i32)`（sqlx 0.8.6）。调用点：`vk-api/src/files.rs` ×3、`vk-api/src/webdav.rs` `deliver` ×1 |
+| P3 | `repo/files.rs` L96-98、`repo/directories.rs` L195-196 | 注释如实记录实际存在的索引（均无 `(directory_id,created_by)`/`(parent_id,created_by)` 复合索引） |
+
+架构与模块（架构审计 6 项全部确认，共 11 处）：
+
+| 文件 | 改动 |
+|---|---|
+| `crates/vk-api/src/users.rs` L399-414 | 非测试代码路径 `.unwrap()` → `match`（约定：测试外禁止 unwrap/expect） |
+| `crates/vk-app/Cargo.toml`（+ `Cargo.lock` 同步） | 移除 dead `serde` 依赖 |
+| `Dockerfile` | L2 注释修正；L30-31 `VIENTO_DATA_DIR=/data`、`VIENTO_BIND_ADDR=0.0.0.0:8080` |
+| `compose.prod.yml:56` | `VENTO_EDITOR_DIST: /editor-dist` |
+| `scripts/fetch-editor.sh` | L3/L18/L66 统一 `VIENTO_EDITOR_DIST`（legacy 回退保留） |
+| `.env.example` | POSTGRES 块注释化；新增 `# VIENTO_SHARE_BIND_ADDR=0.0.0.0` 示例行（S2） |
+| `docs/05-deployment.md` | 9 处修正 + S2 环境变量表行 |
+| `docs/01-architecture.md` | L333/L468 命名修正 |
+| `docs/03-conventions.md` | 真实 14 个 `ApiError` 代码、真实依赖清单、CSS 变量/自研 Modal；另修正 L111「子命令 `serve`」文档漂移（二进制无子命令，仅可选 `--bind <BIND>`、默认 `0.0.0.0:8080`；实测 `vento serve` → exit 2 `unexpected argument`） |
+| `web/src/apps/files/components/ColumnView.tsx:1460`、`useEntryActions.ts:29` | 注释修正 |
+| `web/src/components/RenameModal/index.tsx` | `git rm`（死代码，无引用） |
+
+HEAD 质量门漂移修复（机械、行为不变）：
+- clippy 0.1.100 新 lint 3 处：`files.rs:248` collapsible_if → let-chain；`directories.rs:320` 冗余 `let pool = pool;`；`directories.rs:335` let_and_return → 直接返回。
+- `cargo fmt` 11 文件：`vk-api/src/{directories,notifications,publishes,settings,shares,site}.rs`、`vk-core/src/perm.rs`、`vk-store/src/repo/{ldap,publishes,settings,shares}.rs`。
+
+**验证命令与结果**：
+
+| 验证 | 命令 | 结果 |
+|---|---|---|
+| TS 类型检查 | `corepack pnpm -C web typecheck` | 通过 |
+| SPA 构建 | `corepack pnpm -C web build` | 通过（BUILD_EXIT=0，5.77s） |
+| 格式门 | `~/.cargo/bin/cargo fmt --check` | 通过（修复 11 文件漂移后） |
+| clippy 门 | `~/.cargo/bin/cargo clippy --all-targets --all-features -- -D warnings` | 通过（8.03s，修复 3 处 HEAD 既有 lint 后） |
+| 单元测试 | `~/.cargo/bin/cargo test` | 全过（vk-core perm 9 ok；vk-store password_roundtrip 1 ok） |
+| 脚本语法 | `bash -n scripts/fetch-editor.sh` | 通过 |
+| 二进制构建 | `~/.cargo/bin/cargo build` | `target/debug/vento`（190,674,768 B，web 构建后嵌入） |
+| 启动 + 自动迁移 | `VIENTO_DB_URL='postgres://vento:vento@127.0.0.1:5432/vento' VIENTO_JWT_SECRET='smoke-run5-secret' VIENTO_DATA_DIR=data ./target/debug/vento` | 空库启动，`migrate()` 自动执行；主 8080 + 分享 8090 均监听 |
+| bootstrap / login | `curl -s -X POST http://127.0.0.1:8080/api/v1/auth/bootstrap -H 'Content-Type: application/json' -d '{"username":"admin","password":"smoke-run5-pass"}'`；`POST /api/v1/auth/login` | 均 200；bootstrap 返回 `token`（user id `01a26c2f-…-99016475005b`，空库首个 admin） |
+| 健康检查 | `curl :8080/api/v1/health`、`curl :8090/api/v1/health` | 均 200 ok |
+| editor 404 基线 | `curl -s http://127.0.0.1:8080/document` | 404 `EDITOR_NOT_DEPLOYED`（预期，见 editor-dist 基线） |
+| S1 回收站读语义 | `curl -F "file=@/tmp/s1-test.txt" …/api/v1/directories/00000000-0000-0000-0000-000000000001/files`（FID `01a26c33-1dde-7188-ae11-f2323b8d9065`，trash 前 versions 200：v1 encoding `office`）→ `DELETE /files/{id}`（200）→ 重读 | `GET /files/{id}/versions` → 200 `[]`；`GET /files/{id}/content?version=1` 与 `GET /files/{id}/content` → 均 404 NOT_FOUND「文件 {id} 已删除」（修复前仍可读） |
+| P2 当前版本缺失 | FID `01a26c33-5c31-7035-ad1f-229bb72ae34a` + `PGPASSWORD=vento psql -h 127.0.0.1 -U vento -d vento -c "DELETE FROM file_versions WHERE file_id='<FID>'"`（DELETE 1）→ `GET /files/{id}/content` | 404「文件 {id} 的当前版本不存在」（修复前 500） |
+| S4 janitor 临时上传清理 | `echo stale > data/objects/objects/.upload-stale-TESTRUN5 && touch -d '25 hours ago' …` + 新鲜 `.upload-fresh-TESTRUN5` + 真实对象 `34/5e6ebbb5…`（`hello-run5\n` 的 sha）→ 重启 | 日志 `gc_objects=0 gc_tmp=1`：25h 旧 `.upload-*` 删除，新鲜临时文件与真实对象均保留（真实对象不受 janitor 影响） |
+| S2 形态 1（默认） | 无 share env → `ss -ltnp` | `0.0.0.0:8080` + `0.0.0.0:8090`（默认行为逐字节不变） |
+| S2 形态 2（主监听回环） | `VIENTO_BIND_ADDR=127.0.0.1:8080` | `127.0.0.1:8080` + `0.0.0.0:8090`（分享不受主监听影响） |
+| S2 形态 3（分享独立绑定） | `VIENTO_SHARE_BIND_ADDR=127.0.0.1` | `0.0.0.0:8080` + `127.0.0.1:8090` |
+| S2 形态 4（同端口） | `VIENTO_SHARE_PORT=8080` | 单监听 `0.0.0.0:8080` + WARN「分享端口与主端口相同，未启动分享监听」 |
+
+**editor-dist 基线**：基线 `sha-e06953c` 未动；目录当前缺失（环境重置所致），`GET /document` → 404 `EDITOR_NOT_DEPLOYED` 已实测，启动日志 WARN「在线编辑器资源目录缺失（index.html 不存在）…dir=editor-dist」；恢复方式 `scripts/fetch-editor.sh` + 重启。
+
+**索引（P3 注释依据，实测）**：files = PK、`UNIQUE(directory_id,name)`（live 部分索引 `files_directory_id_name_live_key`）、`idx_files_directory`、`idx_files_sha`、`idx_files_name_trgm`、`idx_files_created_by`（部分）、`idx_files_trashed`；directories = PK、`UNIQUE(parent_id,name)`（部分 `directories_parent_id_name_live_key`）、`idx_directories_parent`（部分）、`idx_directories_created_by`（部分）、`idx_directories_trashed`、`idx_directories_path`；file_versions = `UNIQUE(file_id,version)`、`idx_file_versions_file (file_id, version DESC)`。
+
+**环境**：本地开发；app `http://127.0.0.1:8080`（分享 `:8090`）；DB `postgres://vento:vento@127.0.0.1:5432/vento`（PostgreSQL 17.12）；环境重置后无 `.env` 文件，服务端 env 走命令行内联；冒烟凭据 admin/smoke-run5-pass 与 `VIENTO_JWT_SECRET=smoke-run5-secret` 仅为 127.0.0.1 本地开发测试用内联 env，未进代码；测试文件 ID（`01a26c33-1dde…`/`01a26c33-5c31…`）、`.upload-*` 临时文件与孤儿对象已清理，DB 仅留 admin（复跑验证命令需要）。S2 形态日志：`/tmp/vento-run5-s2*.log`（形态 1 为 `vento-run5.log`）。
+
+**残余风险 / 未做**：
+1. **e2e 未重跑**（环境重置、`/tmp/pw-check` 套件丢失）——标记未完成，非失败；套件恢复后需补全量回归。
+2. **runs 2–4 记录缺失**（环境重置）——仅备注，不回补。
+3. S3 驳回：sqlx 0.8.6 `Error: Display` 仅 `M` 可访问（vendored `sqlx-postgres-0.8.6/src/error.rs:157-161`），DB 错误文本只能走通用通道，无低风险修复面。
+4. P7 驳回：分享监听服务整个 app 为有意设计。
+5. 延迟 backlog（附修正后的修复方案）：P4 锁传递 `&FileMeta`；P5 写路径 fetch、`copy_to` 合并下轮评估；P6 新 store fn + `file_locks` LEFT JOIN（勿复用 `list_top_by_creator`）；P8 files-trash 分页 + 批量 resolve 作为一个包；P9 复用 L465 分页 + 跳过链尾（与 `ColumnView.tsx:1460` hunk 同文件、无行重叠）；P10 1:1 搬 `FilePreview.tsx` L83-87 守卫 + fallback，`MEDIA_MAX_BYTES` 取 `FileViewer.tsx:107`。
+6. 审计发现「files-trash 已分页」基线断言不实（实际列表未分页），已记录在案，未采纳。
+7. S1 语义偏离 A 的 409 建议（采用 B 的 404/空列表，理由见上表）；P2 的 0 版本行 500→404 为良性收紧（已实测）；S4 为 janitor 首次真实 `gc_tmp`（24h 截止、仅 `.upload-` 前缀、object_dir 直扫）。
+
+**结论**：run 5 双审修复完成——6 项（S1/S2/S4 + P1/P2/P3）全部修复并实测通过，架构审计 6 项（11 处）同提交修复，HEAD 质量门漂移（clippy 3 处 + fmt 11 文件）机械修复后 `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo test` / web `typecheck`+`build` 全绿；e2e 因套件丢失未重跑（未完成，非失败）。

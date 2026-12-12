@@ -93,8 +93,9 @@ impl Files {
         Ok(r.as_ref().map(to_meta))
     }
 
-    /// P14：WebDAV 个人挂载点查 —— ROOT 下由该用户直接上传的顶层文件（命中
-    /// (directory_id, created_by) 相关索引，避免拉取整棵根目录列表在内存过滤）。
+    /// P14：WebDAV 个人挂载点查 —— ROOT 下由该用户直接上传的顶层文件
+    /// （走 `idx_files_directory` 索引 + `created_by` 过滤条件；2026-12-13 夜间自检 run 5 更正：
+    /// 迁移中并无 (directory_id, created_by) 复合索引；避免拉取整棵根目录列表在内存过滤）。
     pub async fn list_top_by_creator(pool: &PgPool, creator: Uuid) -> Result<Vec<FileMeta>> {
         let rows: Vec<FileRow> = sqlx::query_as(&format!(
             "SELECT {FILE_SELECT} WHERE directory_id = $1 AND created_by = $2 AND deleted_at IS NULL
@@ -659,14 +660,19 @@ impl Files {
         Ok(rows.iter().map(to_meta).collect())
     }
 
-    /// 列出文件版本（倒序）。
+    /// 列出文件版本（倒序）。回收站文件返回空列表：
+    /// 2026-12-13 夜间自检 run 5——版本读取路径原先无 deleted 守卫，
+    /// 创建者可经直接 API 枚举/下载已删除文件的版本历史（至 purge 前）。
     pub async fn list_versions(
         pool: &PgPool,
         file_id: Uuid,
         limit: u32,
         offset: u32,
     ) -> Result<Vec<VersionInfo>> {
-        Self::get_meta(pool, file_id).await?;
+        let meta = Self::get_meta(pool, file_id).await?;
+        if meta.deleted_at.is_some() {
+            return Ok(Vec::new());
+        }
         let rows = sqlx::query_as::<_, VersionInfo>(
             "SELECT v.id, v.file_id, v.version, v.size, v.note, v.created_by, v.created_at,
              v.encoding, COALESCE(u.username, 'system') AS created_by_name
@@ -681,8 +687,11 @@ impl Files {
         Ok(rows)
     }
 
-    /// 指定版本的体积（配额校验用）。
+    /// 指定版本的体积（配额校验用）。回收站文件拒绝（2026-12-13 夜间自检 run 5，与 current_ref 守卫一致）。
     pub async fn version_size(pool: &PgPool, file_id: Uuid, version: u32) -> Result<i64> {
+        if Self::get_meta(pool, file_id).await?.deleted_at.is_some() {
+            return Err(StoreError::NotFound(format!("文件 {file_id} 已删除")));
+        }
         let row: Option<(i64,)> =
             sqlx::query_as("SELECT size FROM file_versions WHERE file_id = $1 AND version = $2")
                 .bind(file_id)
@@ -694,27 +703,32 @@ impl Files {
     }
 
     /// 下载/预览用：取 current 版本对象引用 `(sha256, 存储编码)`。
-    pub async fn current_ref(pool: &PgPool, file_id: Uuid) -> Result<(String, String)> {
-        let r = Self::get_row(pool, file_id).await?;
-        if r.deleted_at.is_some() {
-            return Err(StoreError::NotFound(format!("文件 {file_id} 已删除")));
+    /// 2026-12-13 夜间自检 run 5：改收调用方已持有的 `&FileMeta`（4 个调用点均已先行 get_meta），
+    /// 省去一次冗余主键查询；语义保持——已删除→404「已删除」、无当前版本行→404「当前版本不存在」。
+    pub async fn current_ref(pool: &PgPool, file: &FileMeta) -> Result<(String, String)> {
+        if file.deleted_at.is_some() {
+            return Err(StoreError::NotFound(format!("文件 {} 已删除", file.id)));
         }
         let (sha, encoding): (String, String) = sqlx::query_as(
             "SELECT sha256, encoding FROM file_versions WHERE file_id = $1 AND version = $2",
         )
-        .bind(file_id)
-        .bind(r.current_version)
-        .fetch_one(pool)
-        .await?;
+        .bind(file.id)
+        .bind(file.current_version as i32)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("文件 {} 的当前版本不存在", file.id)))?;
         Ok((sha, encoding))
     }
 
-    /// 取指定版本对象引用 `(sha256, 存储编码)`（历史版本预览/下载）。
+    /// 取指定版本对象引用 `(sha256, 存储编码)`（历史版本预览/下载）。回收站文件拒绝（2026-12-13 夜间自检 run 5）。
     pub async fn version_ref(
         pool: &PgPool,
         file_id: Uuid,
         version: u32,
     ) -> Result<(String, String)> {
+        if Self::get_meta(pool, file_id).await?.deleted_at.is_some() {
+            return Err(StoreError::NotFound(format!("文件 {file_id} 已删除")));
+        }
         let (sha, encoding): (String, String) = sqlx::query_as(
             "SELECT sha256, encoding FROM file_versions WHERE file_id = $1 AND version = $2",
         )

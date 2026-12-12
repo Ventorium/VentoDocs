@@ -1457,7 +1457,7 @@ const ColumnView = ({ dirId, initialScope = null, onNavigateDir, onOpenFile, onT
         )}
       </div>
 
-      {/* 弹窗（与 EntryTable 同款交互，重命名除外 → 列内内联） */}
+      {/* 弹窗（与右键菜单同款交互，重命名除外 → 列内内联） */}
       {modal?.type === 'move' && (
         <MoveCopyModal
           open

@@ -9,7 +9,7 @@ use std::task::{Context, Poll};
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Multipart, Path, Query, State};
-use axum::http::{header, HeaderValue};
+use axum::http::{HeaderValue, header};
 use axum::response::Response;
 use bytes::{Bytes, BytesMut};
 use futures_util::Stream;
@@ -245,10 +245,11 @@ pub(super) fn content_disposition(name: &str, download: bool) -> String {
 /// fetch→blob 自行渲染，不依赖 inline，认证内容路径（M2.29）语义不变。
 pub(super) fn force_attachment_for_html_svg(resp: &mut Response, file: &FileMeta) {
     let mime = file.mime.split(';').next().unwrap_or("").trim();
-    if mime == "text/html" || mime == "image/svg+xml" {
-        if let Ok(v) = HeaderValue::from_str(&content_disposition(&file.name, true)) {
-            resp.headers_mut().insert(header::CONTENT_DISPOSITION, v);
-        }
+    // 2026-12-13 夜间自检 run 5：clippy 1.100 collapsible_if（let-chains 化，行为不变）
+    if (mime == "text/html" || mime == "image/svg+xml")
+        && let Ok(v) = HeaderValue::from_str(&content_disposition(&file.name, true))
+    {
+        resp.headers_mut().insert(header::CONTENT_DISPOSITION, v);
     }
 }
 
@@ -652,9 +653,10 @@ pub async fn content(
     let file = Files::get_meta(pool, id).await?;
     require_file_perm_meta(pool, &user, &file, need).await?;
 
+    // 2026-12-13 夜间自检 run 5：复用已取出的 file（current_ref 免二次主键查询）
     let (sha, _encoding) = match q.version {
         Some(v) => Files::version_ref(pool, id, v).await?,
-        None => Files::current_ref(pool, id).await?,
+        None => Files::current_ref(pool, &file).await?,
     };
     let obj = state
         .objects
@@ -689,7 +691,7 @@ pub(super) async fn deliver_current(
     download: bool,
 ) -> Result<Response, ApiError> {
     let pool = state.db.pool();
-    let (sha, _encoding) = Files::current_ref(pool, file.id).await?;
+    let (sha, _encoding) = Files::current_ref(pool, file).await?;
     let obj = state
         .objects
         .open(&sha)
@@ -1181,7 +1183,7 @@ async fn zip_object_path(
     id: Uuid,
 ) -> Result<(FileMeta, std::path::PathBuf), ApiError> {
     let file = Files::get_meta(state.db.pool(), id).await?;
-    let (sha, _encoding) = Files::current_ref(state.db.pool(), id).await?;
+    let (sha, _encoding) = Files::current_ref(state.db.pool(), &file).await?;
     let path = state.objects.path_for(&sha);
     let meta = tokio::fs::metadata(&path)
         .await

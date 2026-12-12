@@ -205,16 +205,11 @@ pub async fn run_once(state: &AppState) -> Result<Report, StoreError> {
 }
 
 async fn cleanup_stale_uploads(state: &AppState) -> u64 {
-    // 对象目录布局为 `{root}/objects/{prefix}/...`；临时文件直接落在 `{root}/objects/`。
-    // ObjectStore 没暴露目录，借 path_for("") 的父目录反推。
-    let objects_root = state
-        .objects
-        .path_for("ab")
-        .parent()
-        .map(|p| p.parent().map(|q| q.to_path_buf()));
-    let Some(Some(dir)) = objects_root else {
-        return 0;
-    };
+    // 临时上传文件直接落在 `object_dir()`；对象本体在 hex 前缀子目录内，
+    // 顶层不存在 `.upload-*` 之外的条目，只扫顶层是安全的。
+    // 2026-12-13 夜间自检 run 5：此前借 `path_for` 反推目录差一层（扫的是
+    // `{root}` 而非 `{root}/objects`），清理恒为 0；改用 `ObjectStore::object_dir()`。
+    let dir = state.objects.object_dir();
     let Ok(mut rd) = tokio::fs::read_dir(dir).await else {
         return 0;
     };

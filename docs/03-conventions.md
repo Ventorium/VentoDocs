@@ -44,8 +44,8 @@ VentoDocs/
   ```json
   { "error": { "code": "FILE_LOCKED", "message": "文件已被 张三 锁定", "details": {} } }
   ```
-- 核心错误码：`UNAUTHENTICATED` `FORBIDDEN` `NOT_FOUND` `FILE_LOCKED` `VERSION_CONFLICT` `UPLOAD_TOO_LARGE` `SHARE_EXPIRED` `SHARE_REVOKED` `PUBLISH_DISABLED` `CONFLICT`。
-- HTTP 状态：401 未认证；403 无权限；404 不存在或无读权（不泄露存在性）；409 锁/版本/重名冲突；413 超限；410 发布已关闭。
+- 核心错误码（共 14 个，见 `vk-api/src/error.rs`）：`BAD_REQUEST` `UNAUTHENTICATED` `SHARE_PASSWORD_WRONG` `FORBIDDEN` `NOT_FOUND` `CONFLICT` `VERSION_CONFLICT` `QUOTA_EXCEEDED` `UPLOAD_TOO_LARGE` `PREVIEW_TOO_LARGE` `PUBLISH_DISABLED` `GONE` `FILE_LOCKED` `INTERNAL`。
+- HTTP 状态：400 参数错误；401 未认证（分享密码错 = `SHARE_PASSWORD_WRONG`）；403 无权限；404 不存在或无读权（不泄露存在性）；409 版本/重名冲突；410 发布已关闭/已移除；413 超限（上传/预览/配额）；423 文件被锁（`FILE_LOCKED`）；500 内部错误。
 - 分页：`?cursor=<opaque>&limit=`（默认 50，上限 200）；返回 `{ items, next_cursor }`。
 - 上传：`POST /files` multipart 流式；返回前流式算 sha256。
 - 下载/预览：`GET /files/:id/content?purpose=download|preview`，逐请求鉴权。
@@ -55,10 +55,10 @@ VentoDocs/
 ### 4.1 初始化（fe-init 已执行，不得重做）
 
 - pnpm + Vite + react-swc-ts；`engines.node >= 20.19.0`。
-- 依赖基线：ahooks clsx dayjs react-router react-router-dom tailwind-merge zustand；dev：unocss @unocss/reset vite-plugin-pages vite-plugin-svgr。
-- UI：antd 5 + @ant-design/icons + lucide-react；Agent 面板（v2）用 @ant-design/x。
+- 依赖基线：@doremijs/o2t ahooks dayjs dompurify file-saver framer-motion lucide-react marked react react-dom react-router zustand；dev：@biomejs/biome @unocss/reset @vitejs/plugin-react-swc unocss vite vite-plugin-pages vite-plugin-svgr。
+- UI：自研轻量组件库 `src/components/ui/kit.tsx` + lucide-react 图标（已移除 antd，无任何 `ant-` 前缀元素）。
 - `tsconfig.app.json`：`types: ["vite/client","vite-plugin-pages/client-react","vite-plugin-svgr/client"]`，`paths: {"@/*": ["./src/*"]}`。
-- `build: "tsc -b && vite build"`；biome 由 package.json script 驱动（无 eslint.config.js）。
+- 脚本：`build` = `node scripts/build-info.mjs && vite build`（先写构建信息再打包）；`typecheck` = `tsc -b`（独立于 build，发布前须单独跑）；biome 由 package.json script 驱动（无 eslint.config.js）。
 
 ### 4.2 目录与文件约定（硬性）
 
@@ -77,9 +77,9 @@ VentoDocs/
 
 ### 4.3 交互与状态（与 docs/02-ui-design.md 一致）
 
-- 设计 Token：主色 `#2563EB`、页面背景 `#F7F8FA`、卡片白；经 antd ConfigProvider + CSS 变量落地。
+- 设计 Token：全部走 CSS 变量（`app.css` `:root` 深色 / `[data-theme='light']` 浅色），主色 `--vd-accent` = `#0a84ff`（深）/ `#007aff`（浅）；无 antd ConfigProvider。
 - 五类必做状态：加载 / 空 / 错误 / 无权限 / 锁定。
-- 危险操作（删除、永久删除、改权限、撤销分享）一律 antd 确认弹窗。
+- 危险操作（删除、永久删除、改权限、撤销分享）一律自研 Modal 确认弹窗。
 - 编辑器与 AI 面板独立适配；窄屏右侧面板转 Drawer。
 
 ## 5. 数据库规范
@@ -108,7 +108,7 @@ VentoDocs/
 
 ## 8. 部署规范
 
-- 单一二进制 `vento`，子命令 `serve`；前端 dist 编译期内嵌（`include_dir`），无运行时外部静态目录依赖。
+- 单一二进制 `vento`（无子命令，仅可选 `--bind <BIND>`，环境变量 `VIENTO_BIND_ADDR` 优先，默认 `0.0.0.0:8080`）；前端 dist 编译期内嵌（`include_dir`），无运行时外部静态目录依赖。
 - Docker 镜像与二进制共享同一配置面（环境变量），功能行为一致。
 - 数据目录 `VIENTO_DATA_DIR` 必须持久化（卷/挂载）；镜像内不预置数据。
 - 健康检查：`GET /api/v1/health`（PG/Redis 可达性 + 版本）。

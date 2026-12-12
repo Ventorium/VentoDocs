@@ -26,7 +26,7 @@ type DirEntry = Extract<Entry, { kind: 'directory' }>
 
 /**
  * 菜单动作接口（M2.7）：纯菜单构建器只依赖 perms/me + 本接口回调，
- * EntryTable（旧表格）与 ColumnView（多列导航）各自注入自己的动作实现。
+ * 各文件列表视图（ColumnView 多列导航等）各自注入自己的动作实现。
  */
 export type EntryMenuActions = {
   download: (file: FileMeta) => void

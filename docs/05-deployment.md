@@ -1,6 +1,6 @@
 # 部署文档
 
-VentoDocs 由**单一 Rust 二进制**提供全部服务：REST API、管理前端（构建期经 `include_dir` 内嵌）、目录网站发布（泛域名）、在线编辑器静态资源（运行时从磁盘目录读取）。依赖 PostgreSQL 16 与 Redis 7。
+VentoDocs 由**单一 Rust 二进制**提供全部服务：REST API、管理前端（构建期经 `include_dir` 内嵌）、目录网站发布（泛域名）、在线编辑器静态资源（运行时从磁盘目录读取）。依赖 PostgreSQL 16；Redis 7 在 v1 未使用（v2 会话/限流持久化预留，见 `01-architecture.md`）。
 
 ## 1. 组件清单
 
@@ -8,7 +8,7 @@ VentoDocs 由**单一 Rust 二进制**提供全部服务：REST API、管理前�
 | --- | --- | --- |
 | `vento` 二进制 | 全部业务逻辑 + 内嵌前端 | 是 |
 | PostgreSQL 16 | 目录/文件/权限/分享/发布/审计数据 | 是 |
-| Redis 7 | 会话缓存、分享密码挑战等热数据 | 是 |
+| Redis 7 | v1 未使用（v2 会话/限流持久化预留） | 否（预留） |
 | `editor-dist/` | 在线编辑器静态资源（ranuts/document，AGPL-3.0，解压后约 270MB） | 否（缺失时编辑功能自动降级） |
 
 ## 2. 构建
@@ -43,8 +43,9 @@ docker build -t vento:latest .
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `VIENTO_BIND_ADDR` | `0.0.0.0:8080` | 监听地址 |
+| `VIENTO_SHARE_BIND_ADDR` | `0.0.0.0` | 分享链接第二监听器（/s/{token}）的绑定地址，默认 0.0.0.0 即局域网直连（M2.24 行为不变）；需收窄暴露面时可指定为具体 IP（端口仍由管理端设置页 / `VIENTO_SHARE_PORT` 控制） |
 | `VIENTO_DB_URL` | （必填） | `postgres://vento:vento@127.0.0.1:5432/vento` |
-| `VIENTO_REDIS_URL` | （必填） | `redis://127.0.0.1:6379` |
+| `VIENTO_REDIS_URL` | 空 = 未启用（v2 预留，当前代码不读取） | `redis://127.0.0.1:6379` |
 | `VIENTO_JWT_SECRET` | （必填，≥16 字符） | JWT 签名密钥 |
 | `VIENTO_JWT_TTL_HOURS` | `24` | 登录态时长（小时） |
 | `VIENTO_DATA_DIR` | `data` | 文件对象存储根目录（`{root}/objects/…`） |
@@ -56,7 +57,7 @@ docker build -t vento:latest .
 | `VIENTO_CORS_ORIGINS` | 空 | 跨域来源白名单（逗号分隔）；空 = 仅同源 |
 | `VIENTO_TRUST_PROXY` | `false` | 信任 `X-Forwarded-For`/`X-Real-IP` 及 `X-Forwarded-Host`（发布站点路由采信该头）；仅在可信反代后设为 true |
 | `VIENTO_PUBLISH_DOMAIN` | 空 = 禁用 | 目录网站发布泛域名后缀，如 `publish.example.com`（需泛域名 + 泛证书，见 §6） |
-| `VENTO_EDITOR_DIST` | `editor-dist`（相对 CWD） | 在线编辑器静态资源目录；目录缺失 `index.html` 时编辑功能自动降级 |
+| `VIENTO_EDITOR_DIST` | `editor-dist`（相对 CWD） | 在线编辑器静态资源目录；目录缺失 `index.html` 时编辑功能自动降级（旧名 `VENTO_EDITOR_DIST` 仍兼容） |
 | `VIENTO_LDAP_HOST` | 空 = 禁用 | LDAP 目录导入（§15/16/17），配合下方变量 |
 | `VIENTO_LDAP_PORT` | `389` | |
 | `VIENTO_LDAP_START_TLS` | `false` | |
@@ -73,11 +74,11 @@ docker build -t vento:latest .
 ## 4. 部署方式一：裸二进制（推荐）
 
 ```bash
-# 依赖（PostgreSQL + Redis）
+# 依赖（PostgreSQL；redis 容器为 v2 预留，v1 服务不读取）
 docker compose up -d          # 开发/生产同用 docker-compose.yml
 
 # 配置
-cp .env.example .env          # 至少修改 VIENTO_JWT_SECRET、VIENTO_DB_URL、VIENTO_REDIS_URL
+cp .env.example .env          # 至少修改 VIENTO_JWT_SECRET、VIENTO_DB_URL
 
 # 启动（生产建议 systemd）
 ./target/release/vento        # 前台；systemd 用 ExecStart=.../vento
@@ -132,7 +133,7 @@ docker build -t vento:latest .
 docker compose -f compose.prod.yml up -d
 ```
 
-`compose.prod.yml` 起 3 个容器：`pg`（postgres:16）、`redis`（redis:7，均不发布端口）、`vento`（内嵌前端单二进制）。
+`compose.prod.yml` 起 3 个容器：`pg`（postgres:16）、`redis`（redis:7，均不发布端口；v2 预留，v1 服务不读取）、`vento`（内嵌前端单二进制）。
 
 - 数据卷：`./data`（对象存储）+ 命名卷 `pgdata`/`redisdata`。
 - 编辑器：绑定挂载 `./editor-dist:/editor-dist:ro`（可选；不挂则自动降级）。
@@ -143,7 +144,7 @@ docker compose -f compose.prod.yml up -d
 
 - 来源：[ranuts/document](https://github.com/ranuts/document)（edit.chaxus.com）官方预构建镜像，**未修改**，以独立同源 iframe 文档（`/document/?embed=1`）运行；仓库不含其源码，`editor-dist/` 已 gitignore。
 - 拉取：`bash scripts/fetch-editor.sh`（需 Docker；从 `ghcr.io/ranuts/document` 提取 `/public`，剥离 Service Worker）。
-- 配置：`VENTO_EDITOR_DIST`（默认 `editor-dist`，相对进程 CWD；Docker 内为 `/editor-dist`）。
+- 配置：`VIENTO_EDITOR_DIST`（默认 `editor-dist`，相对进程 CWD；Docker 内为 `/editor-dist`；旧名 `VENTO_EDITOR_DIST` 仍兼容）。
 - **降级行为**：目录缺失 `index.html` 时启动告警，`/_env` 返回 `editorBase: null`，`/document/**` 返回 404 JSON（`EDITOR_NOT_DEPLOYED`），前端预览区提示"在线编辑器未部署，请下载后查看"；下载/版本/权限等其余功能不受影响。
 - 可编辑格式：xlsx / csv / docx / pptx；xls / xlsm / ods / doc / odt / rtf / ppt 只读预览；编辑经带版本 API（`POST /api/v1/files/{id}/save`，multipart）保存，保存前自动锁文件。
 - 升级编辑器：重新执行 `scripts/fetch-editor.sh`（可加 `--tag <版本>`）覆盖 `editor-dist/` 后重启即可；页面入口与字体转换 WASM 等无指纹资源带 `no-cache` 响应头，升级后刷新页面即加载新版本，`assets/**` 指纹化资源保持 `immutable` 缓存。
@@ -179,7 +180,7 @@ docker compose -f compose.prod.yml up -d
 
 | 现象 | 排查 |
 | --- | --- |
-| `/_env` 返回 `editorBase: null` | `VENTO_EDITOR_DIST` 指向的目录无 `index.html`；执行 `scripts/fetch-editor.sh` 后重启 |
+| `/_env` 返回 `editorBase: null` | `VIENTO_EDITOR_DIST` 指向的目录无 `index.html`；执行 `scripts/fetch-editor.sh` 后重启 |
 | 前端预览区提示"在线编辑器未部署" | 同上（前端按 `editorBase` 隐藏编辑能力） |
 | 编辑器白屏 / 加载超时 | 浏览器控制台看 `/document/**` 是否有 404（资源不完整，重新拉取）；检查反向代理是否缓冲了大文件（`proxy_buffering off`）；注意入口 `index.html` 与子应用均为相对路径，必须经 `/document/`（带尾斜杠）访问 |
 | 端口被占用 | 改 `VIENTO_BIND_ADDR`；确认 8080 未被其他进程监听 |

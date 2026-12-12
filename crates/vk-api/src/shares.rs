@@ -4,10 +4,10 @@
 //! 分享页不产生登录会话；密码经 `X-Share-Password` 头随每个受校验请求重传。
 //! 公开访问审计 category=share，actor=NULL + actor_name="分享访客"。
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::Json;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -20,11 +20,11 @@ use vk_store::repo::settings::SystemSettings;
 use vk_store::repo::shares::Shares;
 use vk_store::repo::users::{hash_password_async, verify_password_async};
 
-use crate::settings::SHARE_KEY;
 use crate::AppState;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::files;
+use crate::settings::SHARE_KEY;
 
 /// 默认分享有效期（天）。
 const DEFAULT_EXPIRE_DAYS: i64 = 7;
@@ -141,7 +141,11 @@ async fn require_resource_owner(
                 return Err(ApiError::forbidden("仅资源创建者可创建或管理分享"));
             }
         }
-        _ => return Err(ApiError::bad_request("resource_type 仅支持 file 或 directory")),
+        _ => {
+            return Err(ApiError::bad_request(
+                "resource_type 仅支持 file 或 directory",
+            ));
+        }
     }
     Ok(())
 }
@@ -160,7 +164,11 @@ pub async fn create(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    if body.password.as_deref().is_some_and(|s| s.trim().is_empty()) {
+    if body
+        .password
+        .as_deref()
+        .is_some_and(|s| s.trim().is_empty())
+    {
         return Err(ApiError::bad_request("访问密码不能为空"));
     }
     let password_hash = match password {
@@ -323,8 +331,7 @@ async fn check_password(share: &Share, headers: &HeaderMap) -> Result<(), ApiErr
 
 /// 已过期 → 410 GONE（带 details.status 供前端展示）。
 fn expired_error() -> ApiError {
-    ApiError::gone("分享链接已过期")
-        .with_details(serde_json::json!({ "status": "expired" }))
+    ApiError::gone("分享链接已过期").with_details(serde_json::json!({ "status": "expired" }))
 }
 
 /// 解析分享资源当前状态：(资源名, 是否已进回收站, 文件元信息（仅文件分享）)。
@@ -422,12 +429,11 @@ pub async fn public_verify(
         .password_hash
         .clone()
         .ok_or_else(|| ApiError::bad_request("该分享未设置密码"))?;
-    let provided = body
-        .password
-        .as_deref()
-        .unwrap_or("")
-        .to_string();
-    let provided = match headers.get(SHARE_PASSWORD_HEADER).and_then(|v| v.to_str().ok()) {
+    let provided = body.password.as_deref().unwrap_or("").to_string();
+    let provided = match headers
+        .get(SHARE_PASSWORD_HEADER)
+        .and_then(|v| v.to_str().ok())
+    {
         Some(h) if !h.is_empty() => h.to_string(),
         _ => provided,
     };

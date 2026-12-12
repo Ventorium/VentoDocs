@@ -6,7 +6,7 @@
 use axum::Json;
 use axum::extract::{Extension, State};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use vk_store::repo::settings::{SystemSettings, UserSettings};
 
 use crate::AppState;
@@ -139,7 +139,11 @@ pub async fn put_share_settings(
     if !user.is_admin {
         return Err(ApiError::forbidden("仅管理员可修改分享设置"));
     }
-    let current = share_view(SystemSettings::get(state.db.pool(), SHARE_KEY).await.as_ref());
+    let current = share_view(
+        SystemSettings::get(state.db.pool(), SHARE_KEY)
+            .await
+            .as_ref(),
+    );
     let port = body.port.unwrap_or(current.port);
     if port == 0 {
         return Err(ApiError::bad_request("分享端口需在 1–65535 之间"));

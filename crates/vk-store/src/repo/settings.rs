@@ -14,14 +14,13 @@ pub struct UserSettings;
 impl UserSettings {
     /// 读取某用户某 key 的设置；未设置过返回 None。
     pub async fn get(pool: &PgPool, user_id: Uuid, key: &str) -> Option<serde_json::Value> {
-        let r: Option<SettingRow> = sqlx::query_as(
-            "SELECT value FROM user_settings WHERE user_id = $1 AND key = $2",
-        )
-        .bind(user_id)
-        .bind(key)
-        .fetch_optional(pool)
-        .await
-        .ok()?;
+        let r: Option<SettingRow> =
+            sqlx::query_as("SELECT value FROM user_settings WHERE user_id = $1 AND key = $2")
+                .bind(user_id)
+                .bind(key)
+                .fetch_optional(pool)
+                .await
+                .ok()?;
         r.map(|r| r.value)
     }
 
@@ -53,11 +52,12 @@ pub struct SystemSettings;
 impl SystemSettings {
     /// 读取某 key 的系统设置；未设置过返回 None。
     pub async fn get(pool: &PgPool, key: &str) -> Option<serde_json::Value> {
-        let r: Option<SettingRow> = sqlx::query_as("SELECT value FROM system_settings WHERE key = $1")
-            .bind(key)
-            .fetch_optional(pool)
-            .await
-            .ok()?;
+        let r: Option<SettingRow> =
+            sqlx::query_as("SELECT value FROM system_settings WHERE key = $1")
+                .bind(key)
+                .fetch_optional(pool)
+                .await
+                .ok()?;
         r.map(|r| r.value)
     }
 

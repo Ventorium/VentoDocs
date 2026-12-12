@@ -6,22 +6,22 @@
 //! 不存在/停用/目录已删除 → 410 + Cache-Control: no-store。
 //! 内容 = 子树当前状态（无快照）；公开 JSON 响应带 no-cache + ETag。
 
+use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::header::{self, HeaderMap};
 use axum::http::StatusCode;
+use axum::http::header::{self, HeaderMap};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use vk_core::model::PublishedDir;
 use vk_store::repo::audit::Audit;
 use vk_store::repo::directories::Directories;
 use vk_store::repo::files::Files;
-use vk_store::repo::publishes::{Publishes, PublishWithDir};
+use vk_store::repo::publishes::{PublishWithDir, Publishes};
 
-use crate::auth::AuthUser;
 use crate::AppState;
+use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::files;
 use crate::shares::entries_json;
@@ -63,7 +63,11 @@ fn publish_url(domain: Option<&str>, publish_id: &str) -> Option<String> {
 /// M2.27：有效发布域名 = 环境变量 VIENTO_PUBLISH_DOMAIN（.env）唯一来源；
 /// 管理页面只读展示，不再从系统设置读取。未设置/空 = 发布功能不可用。
 pub fn effective_publish_domain(state: &AppState) -> Option<String> {
-    state.cfg.publish_domain.clone().filter(|s| !s.trim().is_empty())
+    state
+        .cfg
+        .publish_domain
+        .clone()
+        .filter(|s| !s.trim().is_empty())
 }
 
 /// 开启（或更新策略）目录发布。
@@ -74,13 +78,21 @@ pub async fn enable(
     Json(body): Json<PublishReq>,
 ) -> Result<Json<PublishOut>, ApiError> {
     if !VALID_POLICIES.contains(&body.policy.as_str()) {
-        return Err(ApiError::bad_request("policy 仅支持 anon | login | preview_only"));
+        return Err(ApiError::bad_request(
+            "policy 仅支持 anon | login | preview_only",
+        ));
     }
-    let site_mode_req = body.site_mode.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let site_mode_req = body
+        .site_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     if let Some(m) = site_mode_req
         && !VALID_SITE_MODES.contains(&m)
     {
-        return Err(ApiError::bad_request("site_mode 仅支持 static | spa | file_index"));
+        return Err(ApiError::bad_request(
+            "site_mode 仅支持 static | spa | file_index",
+        ));
     }
     let pool = state.db.pool();
     let dir = Directories::get(pool, id).await?;
@@ -96,7 +108,11 @@ pub async fn enable(
         ));
     }
     // M2.26：站点密码（login 策略）——提供则更新；缺省时沿用原 login 密码，否则必须提供
-    let password = body.password.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let password = body
+        .password
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let existing = Publishes::get_by_directory(pool, id).await?;
     let password_hash = if body.policy == "login" {
         match password {
@@ -115,10 +131,19 @@ pub async fn enable(
     // M2.28：站点模式——提供则更新；缺省时沿用原值，新建默认 static（纯静态）
     let site_mode = match site_mode_req {
         Some(m) => m.to_string(),
-        None => existing.map(|e| e.site_mode).unwrap_or_else(|| "static".into()),
+        None => existing
+            .map(|e| e.site_mode)
+            .unwrap_or_else(|| "static".into()),
     };
-    let publish = Publishes::upsert_enable(pool, id, &body.policy, password_hash.as_deref(), &site_mode, user.id)
-        .await?;
+    let publish = Publishes::upsert_enable(
+        pool,
+        id,
+        &body.policy,
+        password_hash.as_deref(),
+        &site_mode,
+        user.id,
+    )
+    .await?;
     Audit::log(
         pool,
         Some(user.id),
@@ -224,7 +249,10 @@ fn json_no_cache(body: &serde_json::Value) -> Response {
 }
 
 /// 加载发布站点；DB 错误 → 5xx，不存在/停用/已删除 → 410 no-store。
-async fn load_publish(pool: &sqlx::PgPool, publish_id: &str) -> Result<PublishWithDir, Box<Response>> {
+async fn load_publish(
+    pool: &sqlx::PgPool,
+    publish_id: &str,
+) -> Result<PublishWithDir, Box<Response>> {
     let w = Publishes::get_by_publish_id(pool, publish_id)
         .await
         .map_err(|e| Box::new(ApiError::from(e).into_response()))?;
@@ -261,10 +289,14 @@ async fn check_policy(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
     else {
-        return Err(Box::new(ApiError::unauthorized_with("该站点需输入访问密码").into_response()));
+        return Err(Box::new(
+            ApiError::unauthorized_with("该站点需输入访问密码").into_response(),
+        ));
     };
     if !crate::auth::verify_site_token(&state.cfg.jwt_secret, token, &publish.publish_id) {
-        return Err(Box::new(ApiError::unauthorized_with("访问令牌无效或已过期，请重新输入密码").into_response()))
+        return Err(Box::new(
+            ApiError::unauthorized_with("访问令牌无效或已过期，请重新输入密码").into_response(),
+        ));
     }
     let _ = hash; // 密码已在签发 token 时验证；此处仅确认已配置
     Ok(())
@@ -291,17 +323,21 @@ pub async fn public_verify_password(
         return Err(ApiError::bad_request("该站点无需密码"));
     }
     let Some(hash) = w.publish.password_hash.clone() else {
-        return Err(ApiError::unauthorized_with("站点尚未设置访问密码，请联系管理员"));
+        return Err(ApiError::unauthorized_with(
+            "站点尚未设置访问密码，请联系管理员",
+        ));
     };
     if body.password.trim().is_empty()
         || !vk_store::repo::users::verify_password_async(&body.password, &hash).await
     {
         return Err(ApiError::unauthorized_with("站点密码错误"));
     }
-    let token =
-        crate::auth::sign_site_token(&state.cfg.jwt_secret, &w.publish.publish_id, crate::auth::SITE_TOKEN_TTL_HOURS)?;
-    let body =
-        serde_json::json!({ "token": token, "expires_in": (crate::auth::SITE_TOKEN_TTL_HOURS as i64) * 3600 });
+    let token = crate::auth::sign_site_token(
+        &state.cfg.jwt_secret,
+        &w.publish.publish_id,
+        crate::auth::SITE_TOKEN_TTL_HOURS,
+    )?;
+    let body = serde_json::json!({ "token": token, "expires_in": (crate::auth::SITE_TOKEN_TTL_HOURS as i64) * 3600 });
     Ok(json_no_cache(&body))
 }
 
@@ -358,7 +394,9 @@ pub async fn public_entries(
         t
     };
     let (_dir, entries) = Directories::list_children(pool, target.id).await?;
-    Ok(json_no_cache(&serde_json::json!({ "entries": entries_json(&entries) })))
+    Ok(json_no_cache(
+        &serde_json::json!({ "entries": entries_json(&entries) }),
+    ))
 }
 
 /// 公开站点文件预览：Office/CSV → Univer 快照 JSON；其余回原始字节（inline）。

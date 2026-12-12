@@ -5,6 +5,7 @@ interface EmscriptenFileSystem {
   readdir(path: string): string[]
   readFile(path: string, options?: { encoding: 'binary' }): Uint8Array
   writeFile(path: string, data: Uint8Array | string): void
+  unlink(path: string): void
 }
 
 interface EmscriptenModule {
@@ -218,6 +219,19 @@ class X2TConverter {
   }
 
   /**
+   * 静默卸载 MEMFS 文件（2026-12-13 夜间自检 run 5：转换产物读完即删，防 WASM 堆内存无界增长）。
+   * 失败（如文件不存在）仅告警，不中断转换主流程。
+   * 注意：只删本次转换的临时产物；/working/themes、/working/fonts 为 SDK 共享资源，严禁清理。
+   */
+  private unlinkQuiet(path: string): void {
+    try {
+      this.x2tModule?.FS.unlink(path)
+    } catch (error) {
+      console.warn(`Failed to unlink ${path}:`, error)
+    }
+  }
+
+  /**
    * 读取媒体文件
    */
   private readMediaFiles(): Record<string, string> {
@@ -235,6 +249,9 @@ class X2TConverter {
             const fileData = this.x2tModule!.FS.readFile(`/working/media/${file}`, {
               encoding: 'binary'
             })
+
+            // Blob 已持有独立字节副本，读后立即卸载，防止 /working/media 逐次转换累积
+            this.unlinkQuiet(`/working/media/${file}`)
 
             const blob = new Blob([new Uint8Array(fileData)])
             const mediaUrl = URL.createObjectURL(blob)
@@ -260,15 +277,15 @@ class X2TConverter {
     const fileExt = fileName.split('.').pop()?.toLowerCase() || ''
     const documentType = this.getDocumentType(fileExt)
 
+    // 生成安全的文件名（提升到 try 外，供 finally 卸载使用）
+    const sanitizedName = this.sanitizeFileName(fileName)
+    const inputPath = `/working/${sanitizedName}`
+    const outputPath = `${inputPath}.bin`
+
     try {
       // 读取文件内容
       const arrayBuffer = await file.arrayBuffer()
       const data = new Uint8Array(arrayBuffer)
-
-      // 生成安全的文件名
-      const sanitizedName = this.sanitizeFileName(fileName)
-      const inputPath = `/working/${sanitizedName}`
-      const outputPath = `${inputPath}.bin`
 
       // 写入文件到虚拟文件系统
       this.x2tModule!.FS.writeFile(inputPath, data)
@@ -292,6 +309,10 @@ class X2TConverter {
       }
     } catch (error) {
       throw new Error(`Document conversion failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
+    } finally {
+      // 2026-12-13 夜间自检 run 5：输入与转换产物均已被读入内存/转成 Blob，用完即删
+      this.unlinkQuiet(inputPath)
+      this.unlinkQuiet(outputPath)
     }
   }
 
@@ -325,6 +346,10 @@ class X2TConverter {
       return this.x2tModule!.FS.readFile(`/working/${outputFileName}`)
     } catch (error) {
       throw new Error(`Bin to document conversion failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
+    } finally {
+      // 2026-12-13 夜间自检 run 5：bin 与输出均已读入内存，用完即删
+      this.unlinkQuiet(`/working/${binFileName}`)
+      this.unlinkQuiet(`/working/${outputFileName}`)
     }
   }
 

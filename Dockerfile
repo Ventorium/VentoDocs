@@ -1,5 +1,5 @@
 # VentoDocs 单二进制镜像：前端构建产物在编译期经 include_dir 内嵌到二进制。
-# 在线编辑器静态资源（约 460MB）不打包进镜像，运行时以卷挂载 + VENTO_EDITOR_DIST 注入。
+# 在线编辑器静态资源（约 460MB）不打包进镜像，运行时以卷挂载 + VIENTO_EDITOR_DIST 注入。
 # 构建：docker build -t vento:latest .
 
 # ---------- 1. 前端 ----------
@@ -27,8 +27,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /build/target/release/vento /app/vento
-ENV VENTO_DATA_DIR=/data \
-    VENTO_BIND_ADDR=0.0.0.0:8080
+ENV VIENTO_DATA_DIR=/data \
+    VIENTO_BIND_ADDR=0.0.0.0:8080
 VOLUME ["/data"]
 EXPOSE 8080
 ENTRYPOINT ["/app/vento"]

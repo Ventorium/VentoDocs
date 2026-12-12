@@ -3,8 +3,8 @@
 //! 职责：加载 .env → 初始化日志 → 连接数据库并迁移 → 初始化对象存储 → 启动 axum。
 //! 前端静态资源由 include_dir 在编译期嵌入（与 Docker 部署行为一致）。
 
-use std::net::SocketAddr;
 use axum::extract::ConnectInfo;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use clap::Parser;
@@ -138,7 +138,13 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(cli.bind).await?;
     info!(addr = %cli.bind, "VentoDocs 已启动（主端口）");
 
-    let share_addr = SocketAddr::from(([0, 0, 0, 0], share_port));
+    // 2026-12-13 夜间自检 run 5：分享端口不再硬编码 0.0.0.0；VIENTO_SHARE_BIND_ADDR
+    // 可将分享监听收窄到特定地址（默认 0.0.0.0，M2.24 局域网直连分享行为不变）。
+    let share_ip: std::net::IpAddr = std::env::var("VIENTO_SHARE_BIND_ADDR")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+    let share_addr = SocketAddr::new(share_ip, share_port);
     if share_port == cli.bind.port() {
         warn!(addr = %share_addr, "分享端口与主端口相同，未启动分享监听");
         axum::serve(

@@ -330,7 +330,7 @@ data/
 ## 9. 在线 Office 编辑（ranuts/document）
 
 - **编辑器选型**：[ranuts/document](https://github.com/ranuts/document)（edit.chaxus.com，AGPL-3.0，基于 OnlyOffice Docs 构建）。纯前端静态资源，通过 postMessage 嵌入协议以**同源 iframe** 嵌入，**无编辑器服务端、无格式转换服务**。替代方案 Univer OSS 的评估记录见 `docs/poc/univer-matrix.md`（POC-1，历史文档）。
-- **资产部署**：`scripts/fetch-editor.sh` 从官方镜像（`ghcr.io/ranuts/document`）提取 `/public` 静态资源（约 270MB）到 `VENTO_EDITOR_DIST` 目录（默认 `editor-dist/`，gitignore，不入仓库）；本服务以 `/document/**` 路由直接供静态文件（前缀固定为 `/document`：编辑器自身按 pathname 识别部署前缀，仅支持站点根 `/` 或 `/document/`，其他前缀会导致其资源定位失败）。编辑器为 Vite SPA 壳（`index.html`），壳内再经 DocsAPI 加载二级子应用 iframe（`web-apps/apps/*editor/`），文档渲染在二级 iframe 的 canvas 上。启动时目录缺失 `index.html` 则自动降级：`/document` 返回 404 JSON（`EDITOR_NOT_DEPLOYED`），`/_env` 返回 `editorBase: null`，前端预览区显示"在线编辑器未部署，请下载后查看"。
+- **资产部署**：`scripts/fetch-editor.sh` 从官方镜像（`ghcr.io/ranuts/document`）提取 `/public` 静态资源（约 270MB）到 `VIENTO_EDITOR_DIST` 目录（默认 `editor-dist/`，gitignore，不入仓库）；本服务以 `/document/**` 路由直接供静态文件（前缀固定为 `/document`：编辑器自身按 pathname 识别部署前缀，仅支持站点根 `/` 或 `/document/`，其他前缀会导致其资源定位失败）。编辑器为 Vite SPA 壳（`index.html`），壳内再经 DocsAPI 加载二级子应用 iframe（`web-apps/apps/*editor/`），文档渲染在二级 iframe 的 canvas 上。启动时目录缺失 `index.html` 则自动降级：`/document` 返回 404 JSON（`EDITOR_NOT_DEPLOYED`），`/_env` 返回 `editorBase: null`，前端预览区显示"在线编辑器未部署，请下载后查看"。
 - **跨源隔离（SharedArrayBuffer / WASM 前置条件）**：顶层 SPA 页面响应 `Cross-Origin-Opener-Policy: same-origin`；`/document/**` 文档响应 `COOP: same-origin + COEP: require-corp`（无缓存）。编辑器 iframe 与 SPA 同源，WASM 所需的交叉隔离环境由该组合满足。`/document/assets/**` 与字体 `Cache-Control: immutable`（一年）；字体转换 WASM（`x2t.wasm.br`）以 `Content-Encoding: br` 返回。
 - **格式范围**：可编辑 = xlsx / docx / pptx / csv；只读 = xls / xlsm / ods / doc / odt / rtf / ppt。前端按扩展名分发，其余类型走图片/PDF/文本/下载兜底。公开分享/发布页一律只读。
 - **打开/编辑**：进入编辑先 `POST /files/:id/lock`（或已持有锁）→ 父窗口用自身 token `GET /files/:id/content` 取原始字节 → postMessage `document:open-buffer { fileName, buffer, readonly }` 交 iframe 打开；iframe 回报 `document:ready` / `document:opened` / `document:dirty-changed { dirty }`。
@@ -465,7 +465,7 @@ Rust 侧 `TextExtractor`：txt/md/csv 直接；xlsx → calamine（表格转文�
 | `VIENTO_LLM_BASE_URL/KEY/MODEL` | 空=禁用 Agent | OpenAI 兼容 |
 | `VIENTO_ZVEC_EMBEDDING` | 引擎默认本地模型 | 可指定模型标识 |
 | `VIENTO_BIND_ADDR` | `0.0.0.0:8080` | 监听地址 |
-| `VENTO_EDITOR_DIST` | `editor-dist` | 在线编辑器静态资源目录（`scripts/fetch-editor.sh` 拉取，需含 `index.html`；缺失时编辑器降级禁用，§9） |
+| `VIENTO_EDITOR_DIST` | `editor-dist` | 在线编辑器静态资源目录（`scripts/fetch-editor.sh` 拉取，需含 `index.html`；缺失时编辑器降级禁用，§9；旧名 `VENTO_EDITOR_DIST` 仍兼容） |
 
 配置经环境变量；`docker compose` 与二进制部署使用同一套变量（§2.2 一致性）。
 

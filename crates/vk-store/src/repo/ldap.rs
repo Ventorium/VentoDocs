@@ -13,7 +13,7 @@ use std::time::Duration;
 use aes_gcm::aead::Aead;
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use ldap3::LdapConnAsync;
-use ldap3::{LdapConnSettings, SearchEntry, Scope};
+use ldap3::{LdapConnSettings, Scope, SearchEntry};
 use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 
@@ -80,7 +80,9 @@ impl LdapConfig {
         let default_port = env_str("VIENTO_LDAP_PORT")
             .and_then(|p| p.parse().ok())
             .unwrap_or(if is_ldaps { 636 } else { 389 });
-        let port = port_env.and_then(|p| p.parse().ok()).unwrap_or(default_port);
+        let port = port_env
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(default_port);
         Some(Self {
             host: host.to_string(),
             port,
@@ -139,17 +141,23 @@ pub async fn search_users(cfg: &LdapConfig) -> Result<Vec<LdapEntry>, String> {
     let settings = LdapConnSettings::new()
         .set_starttls(cfg.start_tls)
         .set_conn_timeout(LDAP_CONNECT_TIMEOUT);
-    let (conn, mut ldap) = timeout(LDAP_CONNECT_TIMEOUT, LdapConnAsync::with_settings(settings, &url))
-        .await
-        .map_err(|_| format!("连接 LDAP {url} 超时（{LDAP_CONNECT_TIMEOUT:?}）"))?
-        .map_err(|e| format!("连接 LDAP {url} 失败: {e}"))?;
+    let (conn, mut ldap) = timeout(
+        LDAP_CONNECT_TIMEOUT,
+        LdapConnAsync::with_settings(settings, &url),
+    )
+    .await
+    .map_err(|_| format!("连接 LDAP {url} 超时（{LDAP_CONNECT_TIMEOUT:?}）"))?
+    .map_err(|e| format!("连接 LDAP {url} 失败: {e}"))?;
     ldap3::drive!(conn);
 
     if !cfg.bind_dn.is_empty() {
-        timeout(LDAP_BIND_TIMEOUT, ldap.simple_bind(&cfg.bind_dn, &cfg.bind_password))
-            .await
-            .map_err(|_| format!("LDAP 绑定超时（{LDAP_BIND_TIMEOUT:?}）"))?
-            .map_err(|e| format!("LDAP 绑定失败（检查绑定账号/密码）: {e}"))?;
+        timeout(
+            LDAP_BIND_TIMEOUT,
+            ldap.simple_bind(&cfg.bind_dn, &cfg.bind_password),
+        )
+        .await
+        .map_err(|_| format!("LDAP 绑定超时（{LDAP_BIND_TIMEOUT:?}）"))?
+        .map_err(|e| format!("LDAP 绑定失败（检查绑定账号/密码）: {e}"))?;
     }
 
     let attrs = [
@@ -159,7 +167,12 @@ pub async fn search_users(cfg: &LdapConfig) -> Result<Vec<LdapEntry>, String> {
     ];
     let search_res = timeout(
         LDAP_SEARCH_TIMEOUT,
-        ldap.search(&cfg.base_dn, Scope::Subtree, &cfg.user_filter, attrs.as_ref()),
+        ldap.search(
+            &cfg.base_dn,
+            Scope::Subtree,
+            &cfg.user_filter,
+            attrs.as_ref(),
+        ),
     )
     .await
     .map_err(|_| format!("LDAP 搜索超时（{LDAP_SEARCH_TIMEOUT:?}）"))?
@@ -220,32 +233,40 @@ pub async fn verify_credentials(
     let settings = LdapConnSettings::new()
         .set_starttls(cfg.start_tls)
         .set_conn_timeout(LDAP_CONNECT_TIMEOUT);
-    let (conn, mut ldap) = timeout(LDAP_CONNECT_TIMEOUT, LdapConnAsync::with_settings(settings, &url))
-        .await
-        .map_err(|_| format!("连接 LDAP {url} 超时（{LDAP_CONNECT_TIMEOUT:?}）"))?
-        .map_err(|e| format!("连接 LDAP {url} 失败: {e}"))?;
+    let (conn, mut ldap) = timeout(
+        LDAP_CONNECT_TIMEOUT,
+        LdapConnAsync::with_settings(settings, &url),
+    )
+    .await
+    .map_err(|_| format!("连接 LDAP {url} 超时（{LDAP_CONNECT_TIMEOUT:?}）"))?
+    .map_err(|e| format!("连接 LDAP {url} 失败: {e}"))?;
     ldap3::drive!(conn);
 
     let user_dn = match dn.map(str::trim).filter(|d| !d.is_empty()) {
         Some(d) => d.to_string(),
         None => {
             if !cfg.bind_dn.is_empty() {
-                let res = timeout(LDAP_BIND_TIMEOUT, ldap.simple_bind(&cfg.bind_dn, &cfg.bind_password))
-                    .await
-                    .map_err(|_| format!("LDAP 服务账号绑定超时（{LDAP_BIND_TIMEOUT:?}）"))?
+                let res = timeout(
+                    LDAP_BIND_TIMEOUT,
+                    ldap.simple_bind(&cfg.bind_dn, &cfg.bind_password),
+                )
+                .await
+                .map_err(|_| format!("LDAP 服务账号绑定超时（{LDAP_BIND_TIMEOUT:?}）"))?
+                .map_err(|e| format!("LDAP 服务账号绑定失败: {e}"))?;
+                res.success()
                     .map_err(|e| format!("LDAP 服务账号绑定失败: {e}"))?;
-                res.success().map_err(|e| format!("LDAP 服务账号绑定失败: {e}"))?;
             }
             let escaped = ldap3::ldap_escape(username);
             let filter = format!("(&{}({}={}))", cfg.user_filter, cfg.attr_username, escaped);
             let attrs: [&str; 0] = [];
-            let res = timeout(LDAP_SEARCH_TIMEOUT, ldap.search(&cfg.base_dn, Scope::Subtree, &filter, &attrs))
-                .await
-                .map_err(|_| format!("LDAP 搜索超时（{LDAP_SEARCH_TIMEOUT:?}）"))?
-                .map_err(|e| format!("LDAP 搜索失败: {e}"))?;
-            let (entries, _res) = res
-                .success()
-                .map_err(|e| format!("LDAP 搜索失败: {e}"))?;
+            let res = timeout(
+                LDAP_SEARCH_TIMEOUT,
+                ldap.search(&cfg.base_dn, Scope::Subtree, &filter, &attrs),
+            )
+            .await
+            .map_err(|_| format!("LDAP 搜索超时（{LDAP_SEARCH_TIMEOUT:?}）"))?
+            .map_err(|e| format!("LDAP 搜索失败: {e}"))?;
+            let (entries, _res) = res.success().map_err(|e| format!("LDAP 搜索失败: {e}"))?;
             let Some(entry) = entries.into_iter().next() else {
                 return Ok(false);
             };
@@ -375,25 +396,25 @@ pub async fn load_ldap_config_row(pool: &sqlx::PgPool) -> Result<Option<LdapConf
         String,
         chrono::DateTime<chrono::Utc>,
     );
-    let row: Option<Row> = sqlx::query_as(&format!("SELECT {LDAP_CONFIG_COLS} FROM ldap_config WHERE id = 1"))
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| format!("读取 ldap_config 失败: {e}"))?;
-    Ok(row.map(
-        |r| LdapConfigRow {
-            host: r.0,
-            port: r.1,
-            start_tls: r.2,
-            base_dn: r.3,
-            bind_dn: r.4,
-            bind_password: r.5,
-            user_filter: r.6,
-            attr_username: r.7,
-            attr_name: r.8,
-            attr_email: r.9,
-            updated_at: r.10,
-        },
+    let row: Option<Row> = sqlx::query_as(&format!(
+        "SELECT {LDAP_CONFIG_COLS} FROM ldap_config WHERE id = 1"
     ))
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("读取 ldap_config 失败: {e}"))?;
+    Ok(row.map(|r| LdapConfigRow {
+        host: r.0,
+        port: r.1,
+        start_tls: r.2,
+        base_dn: r.3,
+        bind_dn: r.4,
+        bind_password: r.5,
+        user_filter: r.6,
+        attr_username: r.7,
+        attr_name: r.8,
+        attr_email: r.9,
+        updated_at: r.10,
+    }))
 }
 
 /// 写入配置行（upsert，id 恒为 1）。`bind_password_hex` 为加密后的密文，None = 不存密码。
@@ -476,7 +497,11 @@ pub async fn resolve_ldap_config(
             attr_name: row.attr_name,
             attr_email: row.attr_email,
         };
-        return Ok(Some((cfg, LdapConfigSource::Database, row.bind_password.is_some())));
+        return Ok(Some((
+            cfg,
+            LdapConfigSource::Database,
+            row.bind_password.is_some(),
+        )));
     }
     match LdapConfig::from_env() {
         Some(c) => {

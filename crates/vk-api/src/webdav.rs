@@ -498,23 +498,18 @@ async fn resolve_target(state: &AppState, user: &DavUser, segs: &[String]) -> DR
         }
         // 逐段精确按名查找（先目录后文件，与 list_children 目录优先顺序一致），
         // 避免每一层路径都拉取整目录列表再在内存中 find
-        let (is_dir, child_id) = if let Some(d) =
-            Directories::find_child_by_name(state.db.pool(), id, seg).await?
-        {
-            (true, d.id)
-        } else if let Some(f) = Files::find_child_by_name(state.db.pool(), id, seg).await? {
-            (false, f.id)
-        } else {
-            if idx == segs[2..].len() - 1 {
-                return Ok(Target::Missing);
-            }
-            return Err(DavError::not_found());
-        };
-        kind = if is_dir {
-            ResKind::Dir
-        } else {
-            ResKind::File
-        };
+        let (is_dir, child_id) =
+            if let Some(d) = Directories::find_child_by_name(state.db.pool(), id, seg).await? {
+                (true, d.id)
+            } else if let Some(f) = Files::find_child_by_name(state.db.pool(), id, seg).await? {
+                (false, f.id)
+            } else {
+                if idx == segs[2..].len() - 1 {
+                    return Ok(Target::Missing);
+                }
+                return Err(DavError::not_found());
+            };
+        kind = if is_dir { ResKind::Dir } else { ResKind::File };
         id = child_id;
     }
     Ok(Target::Res(DavRes {
@@ -699,7 +694,10 @@ fn lock_discovery_xml(href: &str, user: &DavUser) -> String {
         let (owner, token_part) = if reveal {
             (
                 esc(&l.owner),
-                format!("<d:locktoken><d:href>{}</d:href></d:locktoken>", esc(&l.token)),
+                format!(
+                    "<d:locktoken><d:href>{}</d:href></d:locktoken>",
+                    esc(&l.token)
+                ),
             )
         } else {
             (String::new(), String::new())
@@ -888,7 +886,8 @@ async fn read_file(
     };
     // P1（2026-12-12）：先取元数据、再解析权限（复用 meta，免同一次请求内按主键二次查 files 表）
     let file = Files::get_meta(state.db.pool(), res.id).await?;
-    let perms = Grants::resolve_for_file_meta(state.db.pool(), user.id, &file, user.is_admin).await?;
+    let perms =
+        Grants::resolve_for_file_meta(state.db.pool(), user.id, &file, user.is_admin).await?;
     if !perms.contains(Perm::DOWNLOAD) {
         return Err(DavError::forbidden());
     }
@@ -902,7 +901,7 @@ async fn deliver(
     head_only: bool,
 ) -> DResult<Response> {
     let pool = state.db.pool();
-    let (sha, _encoding) = Files::current_ref(pool, file.id).await?;
+    let (sha, _encoding) = Files::current_ref(pool, file).await?;
     let mut obj = state
         .objects
         .open(&sha)

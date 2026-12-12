@@ -139,7 +139,9 @@ impl Directories {
 
         let mut children = Vec::new();
         for d in &dirs {
-            children.push(EntryKind::Directory { directory: to_dir(d) });
+            children.push(EntryKind::Directory {
+                directory: to_dir(d),
+            });
         }
         for f in files {
             let lock = match (f.8, f.9, f.10) {
@@ -192,8 +194,9 @@ impl Directories {
         Ok(rows.iter().map(to_dir).collect())
     }
 
-    /// P14：WebDAV 个人挂载点查 —— ROOT 下由该用户直接创建的顶层目录（命中
-    /// (parent_id, created_by) 相关索引，避免拉取整棵根目录列表在内存过滤）。
+    /// P14：WebDAV 个人挂载点查 —— ROOT 下由该用户直接创建的顶层目录
+    /// （走 `idx_directories_parent` 索引 + `created_by` 过滤条件；2026-12-13 夜间自检 run 5 更正：
+    /// 迁移中并无 (parent_id, created_by) 复合索引，避免拉取整棵根目录列表在内存过滤）。
     pub async fn list_top_by_creator(pool: &PgPool, creator: Uuid) -> Result<Vec<Directory>> {
         let rows: Vec<DirRow> = sqlx::query_as(&format!(
             "SELECT {DIR_SELECT} FROM directories
@@ -209,7 +212,9 @@ impl Directories {
 
     /// 解析目录 id 路径（形如 `/id1/id2`，不含根目录）为 id 列表。
     pub fn parse_id_path(path: &str) -> Vec<Uuid> {
-        path.split('/').filter_map(|s| Uuid::parse_str(s).ok()).collect()
+        path.split('/')
+            .filter_map(|s| Uuid::parse_str(s).ok())
+            .collect()
     }
 
     /// 将 id 链渲染为可读名称路径；空链表示根目录。
@@ -226,7 +231,12 @@ impl Directories {
 
     /// 批量查询目录名称，用于把回收站条目的 id 路径解析为可读原路径。
     pub async fn names_by_ids(pool: &PgPool, ids: &[Uuid]) -> Result<HashMap<Uuid, String>> {
-        let uniq: Vec<Uuid> = ids.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
+        let uniq: Vec<Uuid> = ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         if uniq.is_empty() {
             return Ok(HashMap::new());
         }
@@ -240,7 +250,12 @@ impl Directories {
 
     /// 批量查询目录 id 路径。
     pub async fn paths_by_ids(pool: &PgPool, ids: &[Uuid]) -> Result<HashMap<Uuid, String>> {
-        let uniq: Vec<Uuid> = ids.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
+        let uniq: Vec<Uuid> = ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         if uniq.is_empty() {
             return Ok(HashMap::new());
         }

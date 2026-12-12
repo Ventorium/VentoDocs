@@ -54,7 +54,6 @@ impl Perm {
         }
         Ok(set)
     }
-
 }
 
 /// 目录树权限解析输入（由 store 层查询填充，core 做纯计算）。
@@ -81,7 +80,6 @@ impl DirChain {
         user_bits | team_bits
     }
 }
-
 
 #[derive(Debug, thiserror::Error)]
 pub enum PermError {
@@ -125,7 +123,10 @@ mod tests {
     #[test]
     fn validate_ui_input_accepts_user_configurable() {
         assert_eq!(Perm::validate_ui_input(0).unwrap(), Perm::empty());
-        assert_eq!(Perm::validate_ui_input(0x3F).unwrap(), Perm::user_configurable());
+        assert_eq!(
+            Perm::validate_ui_input(0x3F).unwrap(),
+            Perm::user_configurable()
+        );
     }
 
     #[test]

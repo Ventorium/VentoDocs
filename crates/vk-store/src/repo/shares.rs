@@ -86,20 +86,22 @@ impl Shares {
     }
 
     pub async fn get(pool: &PgPool, id: Uuid) -> Result<Share> {
-        let r: ShareRow = sqlx::query_as(&format!("SELECT {SHARE_SELECT} FROM shares WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(pool)
-            .await?
-            .ok_or_else(|| StoreError::NotFound(format!("分享 {id}")))?;
+        let r: ShareRow =
+            sqlx::query_as(&format!("SELECT {SHARE_SELECT} FROM shares WHERE id = $1"))
+                .bind(id)
+                .fetch_optional(pool)
+                .await?
+                .ok_or_else(|| StoreError::NotFound(format!("分享 {id}")))?;
         Ok(to_share(&r))
     }
 
     pub async fn get_by_token(pool: &PgPool, token: &str) -> Result<Option<Share>> {
-        let r: Option<ShareRow> =
-            sqlx::query_as(&format!("SELECT {SHARE_SELECT} FROM shares WHERE token = $1"))
-                .bind(token)
-                .fetch_optional(pool)
-                .await?;
+        let r: Option<ShareRow> = sqlx::query_as(&format!(
+            "SELECT {SHARE_SELECT} FROM shares WHERE token = $1"
+        ))
+        .bind(token)
+        .fetch_optional(pool)
+        .await?;
         Ok(r.map(|r| to_share(&r)))
     }
 

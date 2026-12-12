@@ -396,21 +396,21 @@ pub async fn save_ldap_config(
     let current = vk_store::repo::ldap::load_ldap_config_row(pool)
         .await
         .map_err(ApiError::bad_request)?;
-    let password_changed = body
-        .bind_password
-        .as_deref()
-        .is_some_and(|p| !p.trim().is_empty());
-    let password_hex = if password_changed {
-        let plain = body.bind_password.as_deref().unwrap().trim();
-        Some(vk_store::repo::ldap::encrypt_secret(&key, plain).map_err(ApiError::bad_request)?)
-    } else {
-        // 留空 = 沿用已有密码：库中值优先，无库行时回退环境变量（与测试端一致）。
-        current.and_then(|r| r.bind_password).or_else(|| {
-            vk_store::repo::ldap::LdapConfig::from_env()
-                .map(|c| c.bind_password)
-                .filter(|p| !p.is_empty())
-                .and_then(|p| vk_store::repo::ldap::encrypt_secret(&key, &p).ok())
-        })
+    let bind_password = body.bind_password.as_deref().map(str::trim);
+    let password_changed = bind_password.is_some_and(|p| !p.is_empty());
+    let password_hex = match (password_changed, bind_password) {
+        (true, Some(plain)) => {
+            Some(vk_store::repo::ldap::encrypt_secret(&key, plain).map_err(ApiError::bad_request)?)
+        }
+        _ => {
+            // 留空 = 沿用已有密码：库中值优先，无库行时回退环境变量（与测试端一致）。
+            current.and_then(|r| r.bind_password).or_else(|| {
+                vk_store::repo::ldap::LdapConfig::from_env()
+                    .map(|c| c.bind_password)
+                    .filter(|p| !p.is_empty())
+                    .and_then(|p| vk_store::repo::ldap::encrypt_secret(&key, &p).ok())
+            })
+        }
     };
     let cfg = body.to_config(String::new());
     vk_store::repo::ldap::save_ldap_config(pool, &cfg, password_hex.as_deref())
@@ -662,4 +662,3 @@ pub async fn import_ldap(
     .await?;
     Ok(Json(out))
 }
-

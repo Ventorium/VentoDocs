@@ -13,7 +13,6 @@ vk-store = { path = "../vk-store" }
 vk-api = { path = "../vk-api" }
 axum = { workspace = true }
 tokio = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }

@@ -30,7 +30,9 @@ impl ObjectStore {
         Self { root: root.into() }
     }
 
-    fn object_dir(&self) -> PathBuf {
+    /// 对象目录（`{root}/objects/`）。2026-12-13 夜间自检 run 5 起对 janitor 开放：
+    /// 此前 janitor 借 `path_for` 反推目录差一层、过期临时文件清理恒为 0。
+    pub fn object_dir(&self) -> PathBuf {
         self.root.join("objects")
     }
 
@@ -96,7 +98,6 @@ impl ObjectStore {
             .await
             .map_err(|e| anyhow::anyhow!("对象不存在：{sha256}（{e}）"))
     }
-
 
     /// 删除单个对象文件（GC 时按引用计数确认后调用）。
     pub async fn remove(&self, sha256: &str) -> Result<()> {

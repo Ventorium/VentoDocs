@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 拉取在线编辑器（ranuts/document，AGPL-3.0）官方预构建镜像中的静态资源，
-# 放入 VENTO_EDITOR_DIST 目录（默认 editor-dist/），供 vento 以 /editor/** 路由服务。
+# 放入 VIENTO_EDITOR_DIST 目录（默认 editor-dist/），供 vento 以 /document/** 路由服务。
 #
 # 用法：
 #   bash scripts/fetch-editor.sh
@@ -15,7 +15,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${RANUTS_IMAGE:-ghcr.io/ranuts/document:0.0.4}"
-OUT_DIR="${VENTO_EDITOR_DIST:-editor-dist}"
+OUT_DIR="${VIENTO_EDITOR_DIST:-${VENTO_EDITOR_DIST:-editor-dist}}"
 case "$OUT_DIR" in
   /*) ;;
   *) OUT_DIR="$REPO_ROOT/$OUT_DIR" ;;
@@ -63,4 +63,4 @@ if [ "$fail" != "0" ]; then
 fi
 
 echo "==> 完成。大小：$(du -sh "$OUT_DIR" | cut -f1)"
-echo "启动 vento 时将自动检测该目录（VENTO_EDITOR_DIST 可覆盖），缺失 index.html 时编辑器降级禁用。"
+echo "启动 vento 时将自动检测该目录（VIENTO_EDITOR_DIST 可覆盖），缺失 index.html 时编辑器降级禁用。"

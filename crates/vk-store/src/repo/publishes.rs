@@ -7,8 +7,7 @@ use uuid::Uuid;
 use vk_core::ids::gen_publish_id;
 use vk_core::model::{Directory, PublishedDir};
 
-const PUB_SELECT: &str =
-    "id, directory_id, publish_id, enabled, policy, password_hash, site_mode, created_by, created_at, updated_at";
+const PUB_SELECT: &str = "id, directory_id, publish_id, enabled, policy, password_hash, site_mode, created_by, created_at, updated_at";
 
 #[derive(FromRow)]
 struct PubRow {
@@ -70,17 +69,24 @@ pub struct Publishes;
 
 impl Publishes {
     /// 按目录查发布记录（不存在 → None）。
-    pub async fn get_by_directory(pool: &PgPool, directory_id: Uuid) -> Result<Option<PublishedDir>> {
-        let r: Option<PubRow> =
-            sqlx::query_as(&format!("SELECT {PUB_SELECT} FROM published_dirs WHERE directory_id = $1"))
-                .bind(directory_id)
-                .fetch_optional(pool)
-                .await?;
+    pub async fn get_by_directory(
+        pool: &PgPool,
+        directory_id: Uuid,
+    ) -> Result<Option<PublishedDir>> {
+        let r: Option<PubRow> = sqlx::query_as(&format!(
+            "SELECT {PUB_SELECT} FROM published_dirs WHERE directory_id = $1"
+        ))
+        .bind(directory_id)
+        .fetch_optional(pool)
+        .await?;
         Ok(r.map(to_pub))
     }
 
     /// 按 publish_id 查发布记录 + 目录（目录含回收站，供 410 / 越界判定）。
-    pub async fn get_by_publish_id(pool: &PgPool, publish_id: &str) -> Result<Option<PublishWithDir>> {
+    pub async fn get_by_publish_id(
+        pool: &PgPool,
+        publish_id: &str,
+    ) -> Result<Option<PublishWithDir>> {
         let r: Option<PubDirRow> = sqlx::query_as(
             "SELECT p.id, p.directory_id, p.publish_id, p.enabled, p.policy, p.password_hash, p.site_mode, p.created_by, p.created_at, p.updated_at,
                     d.name AS dir_name, d.path AS dir_path, d.is_trash AS dir_is_trash, d.deleted_at AS dir_deleted_at
@@ -156,13 +162,17 @@ impl Publishes {
 
     /// 关闭发布（行保留，仅切 enabled=false，保留 publish_id 供复启复用）。
     pub async fn disable(pool: &PgPool, directory_id: Uuid) -> Result<()> {
-        let n = sqlx::query("UPDATE published_dirs SET enabled = false, updated_at = now() WHERE directory_id = $1")
-            .bind(directory_id)
-            .execute(pool)
-            .await?
-            .rows_affected();
+        let n = sqlx::query(
+            "UPDATE published_dirs SET enabled = false, updated_at = now() WHERE directory_id = $1",
+        )
+        .bind(directory_id)
+        .execute(pool)
+        .await?
+        .rows_affected();
         if n == 0 {
-            return Err(StoreError::NotFound(format!("目录 {directory_id} 无发布记录")));
+            return Err(StoreError::NotFound(format!(
+                "目录 {directory_id} 无发布记录"
+            )));
         }
         Ok(())
     }

@@ -27,7 +27,7 @@ use vk_store::repo::publishes::PublishWithDir;
 use vk_store::repo::users::verify_password_async;
 
 use crate::AppState;
-use crate::auth::{sign_site_token, verify_site_token, SITE_TOKEN_TTL_HOURS};
+use crate::auth::{SITE_TOKEN_TTL_HOURS, sign_site_token, verify_site_token};
 use crate::files::{deliver_current, guess_mime};
 
 const INDEX_NAME: &str = "index.html";
@@ -153,7 +153,10 @@ async fn serve_content(
             }
             (None, Some(f)) => {
                 if last {
-                    file = Some(FileEntry { file: f, lock: None });
+                    file = Some(FileEntry {
+                        file: f,
+                        lock: None,
+                    });
                 } else {
                     // 中段命中文件 → 路径不成立
                     return html_not_found(path);
@@ -216,7 +219,17 @@ async fn serve_content(
         Vec::new()
     };
     match (idx, mode) {
-        (Some(f), _) => serve_file(state, pool, &FileEntry { file: f, lock: None }).await,
+        (Some(f), _) => {
+            serve_file(
+                state,
+                pool,
+                &FileEntry {
+                    file: f,
+                    lock: None,
+                },
+            )
+            .await
+        }
         (None, "spa") => root_index(state, w).await,
         (None, "file_index") => listing_page(path, &ch),
         (None, _) => html_not_found(path),
@@ -235,7 +248,15 @@ async fn root_index(state: &AppState, w: &PublishWithDir) -> Response {
             return server_error();
         }
     };
-    serve_file(state, pool, &FileEntry { file: idx, lock: None }).await
+    serve_file(
+        state,
+        pool,
+        &FileEntry {
+            file: idx,
+            lock: None,
+        },
+    )
+    .await
 }
 
 /// 文件命中 → 内联流式返回（复用 API 交付逻辑：mime / Content-Disposition / 流）。

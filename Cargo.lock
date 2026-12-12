@@ -2812,7 +2812,6 @@ dependencies = [
  "axum",
  "clap",
  "include_dir",
- "serde",
  "serde_json",
  "tokio",
  "tracing",
