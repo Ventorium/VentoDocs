@@ -499,7 +499,7 @@ const UsersPanel = () => {
     const errs: { username?: string; password?: string } = {}
     if (!cu.username.trim()) errs.username = '请输入用户名'
     if (!cu.password) errs.password = '请输入初始密码'
-    else if (cu.password.length < 6) errs.password = '至少 6 位'
+    else if (cu.password.length < 8) errs.password = '至少 8 位'
     setCreateError(errs)
     if (Object.keys(errs).length > 0) return
     setCreating(true)
@@ -815,7 +815,7 @@ const UsersPanel = () => {
             <span className="vd-field-label">初始密码</span>
             <Input
               type="password"
-              placeholder="至少 6 位"
+              placeholder="至少 8 位"
               autoComplete="new-password"
               value={cu.password}
               onChange={(e) => setCu((s) => ({ ...s, password: e.target.value }))}
@@ -1015,7 +1015,7 @@ const UsersPanel = () => {
           <span className="vd-field-label">新密码</span>
           <Input
             type="password"
-            placeholder="至少 6 位"
+            placeholder="至少 8 位"
             autoComplete="new-password"
             value={pwd}
             onChange={(e) => setPwd(e.target.value)}

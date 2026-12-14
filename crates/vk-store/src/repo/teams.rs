@@ -184,7 +184,19 @@ impl Teams {
             .await?
             .rows_affected();
         if n == 0 {
-            return Err(StoreError::Internal("团队不存在或仍有成员".into()));
+            // 原子删除未命中：区分「仍有成员」（→400）与「不存在」（→404），
+            // 由 StoreError 类型映射状态码，API 层不再靠字符串匹配。
+            let has_members: (bool,) = sqlx::query_as::<_, (bool,)>(
+                "SELECT EXISTS (SELECT 1 FROM team_members WHERE team_id = $1)",
+            )
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+            return Err(if has_members.0 {
+                StoreError::InvalidInput("团队仍有成员，请先移除成员".into())
+            } else {
+                StoreError::NotFound(format!("团队 {id}"))
+            });
         }
         Ok(())
     }

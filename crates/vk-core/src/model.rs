@@ -141,6 +141,8 @@ pub struct Share {
     /// "file" | "directory"
     pub resource_type: String,
     pub resource_id: Uuid,
+    /// 密码哈希（敏感）：禁止序列化外泄（与 PublishedDir.password_hash 同模式）。
+    #[serde(skip, default)]
     pub password_hash: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
     /// None = 不限

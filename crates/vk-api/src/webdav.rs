@@ -641,7 +641,7 @@ fn file_etag(f: &FileMeta) -> String {
     )
 }
 
-fn node_xml(n: &DavNode, user: &DavUser) -> String {
+fn node_xml(n: &DavNode, user: &DavUser, live_locks: &[(String, DavLock)]) -> String {
     let resourcetype = if n.is_dir {
         "<d:resourcetype><d:collection/></d:resourcetype>"
     } else {
@@ -671,21 +671,19 @@ fn node_xml(n: &DavNode, user: &DavUser) -> String {
         content_length,
         esc(&http_date(n.mtime)),
         etag,
-        lock_discovery_xml(&n.href, user),
+        lock_discovery_xml(&n.href, user, live_locks),
     )
 }
 
 /// PROPFIND 的 `lockdiscovery`：把当前进程内仍有效的锁回给客户端。
 /// Windows/Office 在 LOCK 后会重新 PROPFIND 校验，返回空会让它们误判未加锁。
-fn lock_discovery_xml(href: &str, user: &DavUser) -> String {
+/// perf-2：`live_locks` 为响应级快照（multistatus 入口取一次并顺手清过期项），
+/// 避免每节点各锁一次全局锁并全表扫描。
+fn lock_discovery_xml(href: &str, user: &DavUser, live_locks: &[(String, DavLock)]) -> String {
     let now = Instant::now();
-    let mut map = locks().lock().unwrap_or_else(|e| e.into_inner());
     let mut body = String::new();
-    for (h, l) in map.iter() {
+    for (h, l) in live_locks {
         if h != href {
-            continue;
-        }
-        if l.expires <= now {
             continue;
         }
         let remaining = l.expires.saturating_duration_since(now).as_secs().max(1);
@@ -710,15 +708,21 @@ fn lock_discovery_xml(href: &str, user: &DavUser) -> String {
             esc(h)
         ));
     }
-    map.retain(|_, l| l.expires > now);
     format!("<d:lockdiscovery>{body}</d:lockdiscovery>")
 }
 
 fn multistatus(nodes: &[DavNode], user: &DavUser) -> Response {
+    // perf-2：整份响应只取一次进程内锁快照（顺手清过期项），节点循环只查快照。
+    let now = Instant::now();
+    let live_locks: Vec<(String, DavLock)> = {
+        let mut map = locks().lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, l| l.expires > now);
+        map.iter().map(|(h, l)| (h.clone(), l.clone())).collect()
+    };
     let mut body =
         String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\">");
     for n in nodes {
-        body.push_str(&node_xml(n, user));
+        body.push_str(&node_xml(n, user, &live_locks));
     }
     body.push_str("</d:multistatus>");
     (
@@ -1432,8 +1436,9 @@ async fn copy_dir_recursive(
                 .await?;
             }
             EntryKind::File(f) => {
+                // perf-5a：EntryKind::File 已含完整 FileMeta，直接用零查询变体（免重查 files 表）
                 let perms =
-                    Grants::resolve_for_file(state.db.pool(), user.id, f.file.id, user.is_admin)
+                    Grants::resolve_for_file_meta(state.db.pool(), user.id, &f.file, user.is_admin)
                         .await?;
                 if !perms.contains(Perm::MOVE_COPY) {
                     return Err(DavError::forbidden());

@@ -22,6 +22,7 @@ import {
   PdfEmbed,
   readCapped,
   TextPre,
+  MEDIA_MAX_BYTES,
 } from '@/components/FileViewer'
 import { formatBytes, formatTime } from '@/lib/format'
 import { fileTypeInfo } from '@/lib/fileType'
@@ -88,6 +89,14 @@ const PublicFilePreview = ({ file, source, canDownload }: PublicFilePreviewProps
 
     ;(async () => {
       try {
+        // P10：媒体文件超过 1GB 时不拉全文（避免浏览器内存爆掉），与内部 FilePreview 一致
+        if (isMedia && file.size > MEDIA_MAX_BYTES) {
+          if (!cancelled) {
+            setLoading(false)
+            setError('文件过大，无法预览')
+          }
+          return
+        }
         const res = await fetcher('preview')
         if (cancelled) return
         if (isMedia) {

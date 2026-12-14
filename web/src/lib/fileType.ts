@@ -1,7 +1,7 @@
 /**
  * 文件类型判断（M5：lucide 图标，无 antd 依赖）。
  */
-import { File, FileText, FileSpreadsheet, FileImage, FileArchive, FileCode, FileVideo, FileAudio, FileType, Folder, FileCheck, FileX } from 'lucide-react'
+import { File, FileText, FileSpreadsheet, FileImage, FileArchive, FileCode, FileVideo, FileAudio, FileType, Folder } from 'lucide-react'
 import type { ComponentType } from 'react'
 
 export type PreviewKind = 'text' | 'image' | 'pdf' | 'office' | 'binary'
@@ -119,18 +119,5 @@ export function fileTypeInfo(name: string, mime?: string): FileType {
   return { icon: entry.icon, color: entry.color, preview: entry.preview, label: entry.label }
 }
 
-export function isPreviewable(mime: string | undefined, name: string): boolean {
-  return fileTypeInfo(name, mime).preview !== 'binary'
-}
-
-/** 文件图标颜色（供行内图标使用） */
-export function fileColor(name: string, mime?: string): string {
-  return fileTypeInfo(name, mime).color
-}
-
-/* 供 FileIcon / DirectoryView 使用的便捷导出 */
-export const FileIconComponent = File
+/* 供 FileIcon / 列表组件使用的便捷导出 */
 export const FolderIcon = Folder
-export const TextIcon = FileText
-export const CheckIcon = FileCheck
-export const CrossIcon = FileX

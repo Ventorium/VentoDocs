@@ -218,14 +218,8 @@ pub async fn delete(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin(&user)?;
     let pool = state.db.pool();
-    Teams::delete(pool, id).await.map_err(|e| {
-        let msg = e.to_string();
-        if msg.contains("仍有成员") {
-            ApiError::bad_request("团队仍有成员，请先移除成员")
-        } else {
-            e.into()
-        }
-    })?;
+    // 状态码由 StoreError 类型映射：仍有成员 → 400，不存在 → 404（不再字符串匹配错误文案）
+    Teams::delete(pool, id).await?;
     vk_store::repo::audit::Audit::log(
         pool,
         Some(user.id),

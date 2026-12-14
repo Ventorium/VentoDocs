@@ -8,8 +8,8 @@
 # 依赖：Docker（用于 docker pull / docker cp，无需启动容器）。
 # 说明：
 #   - 官方镜像 = node 构建产物 dist + static-web-server，静态资源位于镜像内 /public。
-#   - 拉取后自动移除 Service Worker（sw.js）。官方 SPA 在 JS bundle 内注册
-#     ./sw.js，删除该文件后注册静默失败，避免 SW 缓存干扰版本更新。
+#   - 拉取后自动移除 Service Worker（sw.js 与 sw-register.js）。官方 SPA 在 JS
+#     bundle 内注册 ./sw.js，删除该文件后注册静默失败，避免 SW 缓存干扰版本更新。
 #   - 产物约 460MB，已 gitignore，不入仓库。
 set -euo pipefail
 
@@ -40,7 +40,7 @@ echo "==> 提取静态资源 /public → $OUT_DIR"
 mkdir -p "$OUT_DIR"
 docker cp "$TMP_CID":/public/. "$OUT_DIR"/
 
-echo "==> 移除 Service Worker（删除 sw.js；SPA bundle 内对其的注册会静默失败）"
+echo "==> 移除 Service Worker（删除 sw.js 与 sw-register.js；SPA bundle 内对其的注册会静默失败）"
 rm -f "$OUT_DIR/sw.js" "$OUT_DIR/sw-register.js"
 
 echo "==> 校验关键文件"
@@ -55,6 +55,10 @@ for f in index.html wasm/x2t/x2t.wasm.br sdkjs web-apps; do
 done
 if [ -f "$OUT_DIR/sw.js" ]; then
   echo "   未删除 sw.js" >&2
+  fail=1
+fi
+if [ -f "$OUT_DIR/sw-register.js" ]; then
+  echo "   未删除 sw-register.js" >&2
   fail=1
 fi
 if [ "$fail" != "0" ]; then

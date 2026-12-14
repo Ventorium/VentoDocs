@@ -146,6 +146,11 @@ const PublishPublicPage = () => {
           source={{ kind: 'publish', publishId, bearerToken: siteToken ?? undefined }}
           canDownload={canDownload}
           getEntries={(dirId) => getPublicPublishEntries(publishId, dirId, siteToken ?? undefined)}
+          // 站点 24h token 中途过期（列表 401）→ 清 token → meta 无 token 重取 → 回到密码门
+          onUnauthorized={() => {
+            setSiteToken(null)
+            setSitePassword('')
+          }}
         />
       </div>
     </div>

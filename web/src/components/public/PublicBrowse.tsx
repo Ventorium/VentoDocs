@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useRequest } from 'ahooks'
 import { ChevronRight } from 'lucide-react'
 import type { FileMeta, PublicEntry } from '@/api/schema'
+import { PublicApiError } from '@/api/public'
 import { formatBytes, formatTime } from '@/lib/format'
 import { fileTypeInfo } from '@/lib/fileType'
 import FileIcon, { FolderIcon } from '@/components/FileIcon'
@@ -15,10 +16,19 @@ type PublicBrowseProps = {
   source: PublicSource
   canDownload: boolean
   getEntries: (dirId: string) => Promise<PublicEntry[]>
+  /** 24h 站点 token 会话中途过期（401）→ 由页面侧清 token 重新走密码门，避免卡在「加载失败」死胡同 */
+  onUnauthorized?: () => void
 }
 
 /** 公开站点目录浏览：面包屑下钻 + 文件预览。 */
-const PublicBrowse = ({ rootName, rootId, source, canDownload, getEntries }: PublicBrowseProps) => {
+const PublicBrowse = ({
+  rootName,
+  rootId,
+  source,
+  canDownload,
+  getEntries,
+  onUnauthorized,
+}: PublicBrowseProps) => {
   const [stack, setStack] = useState<{ id: string; name: string }[]>([{ id: rootId, name: rootName }])
   const [selected, setSelected] = useState<FileMeta | null>(null)
 
@@ -36,6 +46,10 @@ const PublicBrowse = ({ rootName, rootId, source, canDownload, getEntries }: Pub
     refresh,
   } = useRequest(() => getEntries(current.id), {
     refreshDeps: [current.id, sourceKey],
+    // 站点 24h token 中途过期：回调页面侧清 token → meta 无 token 重取 401 → 回到密码门
+    onError: (e) => {
+      if (e instanceof PublicApiError && e.status === 401) onUnauthorized?.()
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
   })
 
@@ -109,7 +123,11 @@ const PublicBrowse = ({ rootName, rootId, source, canDownload, getEntries }: Pub
         })}
       </div>
 
-      <StateView state={loading ? 'loading' : error ? 'error' : 'ready'} errorText="加载失败，请重试" retry={refresh}>
+      <StateView
+        state={loading ? 'loading' : error ? 'error' : 'ready'}
+        errorText={error instanceof Error ? error.message : '加载失败，请重试'}
+        retry={refresh}
+      >
         <div className="vd-panel" style={{ padding: 0, overflow: 'hidden' }}>
           {loading ? (
             <div style={{ padding: 40, textAlign: 'center' }}>

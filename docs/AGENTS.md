@@ -1759,3 +1759,68 @@ HEAD 质量门漂移修复（机械、行为不变）：
 7. S1 语义偏离 A 的 409 建议（采用 B 的 404/空列表，理由见上表）；P2 的 0 版本行 500→404 为良性收紧（已实测）；S4 为 janitor 首次真实 `gc_tmp`（24h 截止、仅 `.upload-` 前缀、object_dir 直扫）。
 
 **结论**：run 5 双审修复完成——6 项（S1/S2/S4 + P1/P2/P3）全部修复并实测通过，架构审计 6 项（11 处）同提交修复，HEAD 质量门漂移（clippy 3 处 + fmt 11 文件）机械修复后 `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo test` / web `typecheck`+`build` 全绿；e2e 因套件丢失未重跑（未完成，非失败）。
+
+### 2026-12-14 (UTC+8) 夜间自检 run 6：全仓三向审计（架构/性能/安全）双审修复
+
+**任务**：夜间自检 run 6（采样 2026-12-13T19:00Z，基线 `a3e4eb5` = origin/main = run 5）：全仓只读审计，架构 / 性能 / 安全各一个 subagent，随后双审（A = 正确性，B = 回归）。当轮修复 10 项并逐项静态验证：本审计 6 项（架构 5 + 安全 1）+ 历史 backlog 4 项（run 5 延迟 P10、性能未决 P17/P3/P6-mousemove）；A3 延迟、A4 跳过、A7 未复现（无修复）。HEAD 质量门无漂移（基线 4 门全绿）。
+
+**审计判定**：架构 8 项 → 修复 5（A1/A2/A5/A6/A8）、延迟 1（A3 站点 cookie 无 Secure）、跳过 1（A4 `[token]`/`[publishId]` 终态 UI 复制粘贴）、未复现 1（A7「11 unused-dep 警告」fresh `cargo check` 0 警告）；安全 1 项（安全② `Share.password_hash` 可序列化）→ 修复。clean 复核：错误码 14 项 docs↔code 无漂移；env 表 lib.rs L75-80 ↔ 01-arch L450-453 逐项一致；端口 8080/8090 一致（main.rs L21、settings.rs L79）；权限位 10 位 + UI 6 位一致（perm.rs L14-32/L37-45）；PG=16 一致（compose L11；本文件 L1750 的 17.12 为本地环境记录，栈记录由 17 修正为 16）；migrations 13 文件连续、010 单提交、010 `DROP CONSTRAINT` 为有意替换（文件注释 L3）；`published_dirs.directory_id UNIQUE`（init L123）支撑 upsert_enable。
+
+**改动**（10 项，13 文件，`13 files changed, 99 insertions(+), 135 deletions(-)`）：
+
+架构（5 项）：
+
+| 项 | 文件 | 改动 |
+|---|---|---|
+| A1 | `crates/vk-store/src/repo/teams.rs` + `crates/vk-api/src/teams.rs` | 团队删除类型化错误：`Teams::delete` 改原子 `DELETE … AND NOT EXISTS (SELECT 1 FROM team_members WHERE team_id = teams.id)`；n==0 时 `SELECT EXISTS` 探测区分 `InvalidInput("团队仍有成员，请先移除成员")`（→400，error.rs:175）/ `NotFound`（→404，:164）；api 侧中文字符串匹配 map_err 移除改 `?` 直传（全仓唯一调用点）；`team_delete` 审计事件保留 |
+| A2+A8 | `web/src/components/public/PublicBrowse.tsx` + `web/src/pages/p/[publishId].tsx` | 公开页 401 处理：`PublicBrowse` 增可选 `onUnauthorized` prop，仅 `PublicApiError && status===401` 触发（public.ts 非 2xx 抛错恒带 status）；StateView 改 loading/error/ready 三态 + `errorText` + `retry={refresh}`（A8：错误不再被吞、可见可重试）；`[publishId].tsx` 401 后清空 `siteToken`/`sitePassword`（幂等、无 401 循环——新 token 只能来自成功的 `verifyPublicPublishPassword`）；`s/[token].tsx` 不传该 prop，行为不变 |
+| A5 | `scripts/fetch-editor.sh` | 头/echo 统一「sw.js 与 sw-register.js」；新增 `sw-register.js` 删除校验块（`[ -f ]` → 「未删除 sw-register.js」+ `fail=1`），失败经既有单一 `exit 1`；`bash -n` 通过；`rm -f sw-register.js`（L44）为 HEAD 既有行，未改 |
+| A6 | `web/src/lib/fileType.ts` + `web/src/theme.ts` + `web/uno.config.ts` | 死代码清理（共 8 个死导出）：fileType.ts 删 6 个全仓零引用导出、`FolderIcon = Folder` 别名保留、`FileText` 保留（EXT_MAP 8 处引用）；theme.ts 仅留 `tokens`（4 个 importer 全 `{tokens}`），`ThemeMode`/`ResolvedTheme` 移至 `useSettings.ts:12-13`（settings.tsx L8 改引）；`web/uno.config.ts`（构建期 jiti 加载、不得 import 运行时 src/）由导入 `darkTheme` 改自包含字面量 `'#0A84FF'`（= 原 `darkTheme.accent.primary` 逐值一致）+ 来源注释 |
+
+安全（1 项）：
+
+| 项 | 文件 | 改动 |
+|---|---|---|
+| 安全② | `crates/vk-core/src/model.rs` L144-146 | `Share.password_hash` → `#[serde(skip, default)]`（同既有 `PublishedDir.password_hash` L171 模式）；API 响应面全走 `SharePublic`/`ShareOut`/`ShareListOut`（`has_password` 等视图字段），无 `FromRow`、无对该字段的 serde 反序列化依赖，wire 格式不变 |
+
+性能（3 项，历史 backlog 按修正方案落地）：
+
+| 项 | 文件 | 改动 |
+|---|---|---|
+| perf-2 | `crates/vk-api/src/webdav.rs` | WebDAV 锁快照（性能未决 #13/P17）：`multistatus` 入口取单一 `Instant::now()` + `map.retain(expires>now)` + clone 快照，`node_xml`/`lock_discovery_xml` 改收快照（`DavLock: Clone`），per-node 仅保留 `h != href` / `remaining = saturating_duration_since(now).max(1)` 计算与 reveal 逻辑（XML 逐字段与旧实现一致，空 `<d:lockdiscovery>` 恒发）；过期锁清理自 `lock_discovery_xml` 移至快照入口，语义等价 |
+| perf-5a | `crates/vk-api/src/webdav.rs` `copy_dir_recursive` + `crates/vk-store/src/repo/grants.rs` | 新增 `Grants::resolve_for_file_meta`（L273-284，与 `resolve_for_file` 共享 core，admin 旁路一致，零 files 回查）；目录复制分支改用它（每节点省一次 files 主键回查，B 逐项等价确认）；单文件分支未动 |
+| perf-10 | `web/src/apps/files/components/ColumnView.tsx` | marquee 橡皮筋 rAF 节流（#18/P6 的 mousemove 半）：onMove 仅写 `pending` + 至多一个自清除 rAF（`if (pending) setBand(pending)`）；onUp 先取 `b = pending ?? bandRef.current` 再取消（`pending=null; setBand(null)`），精度不低于原同步路径；纯点击早退（`b.col !== colIdx || b.height < 4`）不变；首次 `setBand({col, top, startY, height:0})` 即时。（虚拟化半仍 N，未做） |
+
+UX 一致（2 项）：
+
+| 项 | 文件 | 改动 |
+|---|---|---|
+| P10 | `web/src/components/public/PublicFilePreview.tsx:93` | 媒体文件预取守卫（run 5 延迟项）：`isMedia && file.size > MEDIA_MAX_BYTES`（常量同源 `FileViewer.tsx:107`，1GiB）→ `setLoading(false); setError('文件过大，无法预览')`（cancelled-aware）；`file.size` 全消费路径可得（文件分享 meta `?? 0` → 守卫跳过 = 旧行为兜底）；严格减面、不引入附件绕过（下载走 download 端点天然附件） |
+| #19 | `web/src/apps/teams.tsx` | 前后端密码规则一致：建团初始密码校验 `.length < 6` → `< 8` + 「至少 8 位」（L499/502）；占位文案两处改「至少 8 位」（建团初始密码 L815/818、成员重置 L1015/1018）；与服务端既有 `users.rs:109/:279` `chars().count() < 8` 对齐（服务端未改）；`perm.ts`「前 6 位」、`PublishModal.tsx`「16 位站点标识」不属本次范围 |
+
+**验证命令与结果**：
+
+| 验证 | 命令 | 结果 |
+|---|---|---|
+| TS 类型检查 | `corepack pnpm -C web typecheck`（tsc --noEmit） | 通过 |
+| SPA 构建 | `corepack pnpm -C web build` | 通过（4.37s；首轮构建失败——`web/uno.config.ts` 仍导入已删 `darkTheme`（jiti 加载报错），A6 自包含化后重建通过；教训：死代码引用审计须覆盖根配置文件，非仅 `web/src`） |
+| 格式门 | `~/.cargo/bin/cargo fmt --check` | 通过 |
+| clippy 门 | `~/.cargo/bin/cargo clippy --all-targets --all-features -- -D warnings` | 通过（0 警告） |
+| 脚本语法 | `bash -n scripts/fetch-editor.sh` | 通过 |
+| unwrap/expect | 改动 crates `grep -nE '\.unwrap\(\)|\.expect\('` | 无新增裸 unwrap/expect（测试外约定）；webdav 4 处 PoisonError 恢复 `unwrap_or_else(\|e\| e.into_inner())`（:351/:718/:1503/:1686）原样保留 |
+
+**editor-dist 基线**：`sha-e06953c` 未动；目录未部署（`GET /document` → 404 `EDITOR_NOT_DEPLOYED` 预期）；本轮无二进制重嵌（无冒烟，见残余风险 4）。
+
+**环境**：本地开发；基线 `a3e4eb5`；无 vento 进程运行（未动任何运行中服务）；DB `postgres://vento:vento@127.0.0.1:5432/vento`（PostgreSQL 17.12 本地实例；compose 目标栈 PG 16）；rustc 1.100.1 / clippy 0.1.100；node v24.22.2 + corepack pnpm 12.18.0；冻结 diff `/tmp/run6-diff.txt`（497 行、13 文件、md5 `0bac230a88e22d6cfcc9db4e3f0f1ecb`），双审查员先行核验该 md5、全程只读、零仓库写入。
+
+**残余风险 / 未做**：
+1. **A3（站点 cookie 无 Secure，`site.rs:334-335`）延迟**——本轮未修、未动。
+2. **A4（`[token]`/`[publishId]` 终态 UI 复制粘贴）跳过**——重构性质、非缺陷，本轮未做。
+3. **A7（「11 unused-dep 警告」）未复现**——fresh `cargo check` 0 警告，无修复；若复跑再现按 Cargo.toml 卫生项处理。
+4. **本轮无冒烟 / e2e**（环境重置后 e2e 套件缺失）——仅 4 门 + `bash -n`；A1 的 400/404 分诊与 P10 守卫未实测，标记未测、非失败。
+5. 审查员 A 备注（可接受风险）：① A1 EXISTS 探测与原子 delete 之间 TOCTOU 仅影响 404/400 诊断方向（保守 400），删除本身由 `AND NOT EXISTS` 原子保证；② `#[serde(skip, default)]` 的 `default` 使 JSON 缺字段 → None 不 panic，泄漏方向已由 skip 消除；③ A2+A8 非 401 错误文案动态化为 server message，属改进；④ 客户端 `.length`（UTF-16）与服务端 `chars().count()` 对 astral 字符的既有分叉未变（全 emoji 极端 7 字符密码前端放行、服务端 400 明确提示；预存在语义，服务端权威）。
+6. 审查员 B 备注（可接受风险）：① 锁在快照 now 与 per-node now 之间到期 → over-report 一条 remaining 钳 1s 的 `<d:activelock>`（亚秒窗口、下次请求自愈），绝不 under-report；② 401 清空 token 幂等、无 401 循环（gate 态 PublicBrowse 不渲染，新 token 只能来自成功 `verifyPublicPublishPassword`）；③ 禁改区零侵入（main.rs / .env.example / Makefile / webdav-smoke.mjs / docs / migrations / legacy fallback / redis v2），API 语义变化仅 2 处预期例外：A1（400/404 细化）与 P10（>1GiB 媒体预览改报错）。
+7. 未覆盖：main.rs 余 ~450 行、webdav-smoke.mjs L101-224、migrations 02-09/11/13 逐行、web ui/kit/shell 组件逐行、Dockerfile/Makefile/README。
+8. 未决 backlog（未动）：#1 所有者/来源列、#6 测试覆盖缺口、#7 FileInfoPanel mediaLoading >1GB、#8 目录 COPY 残留、#9 N3 恢复 best-effort、#11 jsonwebtoken CVE、#12 zip CVEs、#14 typed errors（A1 闭合 teams 分支；`object_store.rs:72`/`files.rs:520,709`/`webdav.rs:1102`「文件大小超过上限」分支仍在）、#15 API 层直 SQL、#16 Bearer onExpired、#17 重复代码、#18 P2/P5/P8 + P6 虚拟化（P3 已由 perf-5a 闭合、P6 mousemove 半已由 perf-10 闭合）、#21 test_ldap SSRF IP 段 + 大小上限、#22 密码分享 meta 泄漏、#25 LdapError typed、#26 WebDAV 写重复遍历、#32 toast 方向反转需复核、#34 裸 fetch /_env（已接受）。
+
+**结论**：run 6 双审修复完成——10 项（A1/A2+A8/A5/A6 + 安全② + perf-2/5a/10 + P10/#19）全部修复并静态验证，13 文件（+99/−135）；质量门 4 项全绿（clippy 0 / fmt / tsc / pnpm build 4.37s）+ `bash -n`，无冒烟（如实记录）；双审 A（正确性）PASS 10/10 CONFIRMED、B（回归）PASS 9/9 CONFIRMED（冻结 diff md5 双路核验、只读零写入）；HEAD 无质量门漂移。

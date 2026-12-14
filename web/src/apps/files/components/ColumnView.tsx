@@ -928,16 +928,29 @@ const ColumnView = ({ dirId, initialScope = null, onNavigateDir, onOpenFile, onT
     const startY = e.clientY - rect.top + colEl.scrollTop
     setActive(colIdx)
     setBand({ col: colIdx, top: startY, height: 0 })
+    // perf-10：mousemove 频率可远超 60Hz，按 rAF 节流 setBand，避免每次鼠标事件都触发整树重渲染
+    let raf = 0
+    let pending: { col: number; top: number; height: number } | null = null
     const onMove = (ev: MouseEvent) => {
       const b = bandRef.current
       if (!b || b.col !== colIdx) return
       const curY = ev.clientY - rect.top + colEl.scrollTop
-      setBand({ col: colIdx, top: Math.min(startY, curY), height: Math.abs(curY - startY) })
+      pending = { col: colIdx, top: Math.min(startY, curY), height: Math.abs(curY - startY) }
+      if (!raf) {
+        raf = requestAnimationFrame(() => {
+          raf = 0
+          if (pending) setBand(pending)
+        })
+      }
     }
     const onUp = () => {
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
-      const b = bandRef.current
+      // 优先取 pending：最后一帧的 mousemove 可能尚未应用到 state，保证框选高度精确
+      const b = pending ?? bandRef.current
+      if (raf) cancelAnimationFrame(raf)
+      raf = 0
+      pending = null
       setBand(null)
       if (!b || b.col !== colIdx || b.height < 4) return
       const col = colsRef.current[colIdx]

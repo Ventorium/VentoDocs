@@ -10,9 +10,6 @@
  * 默认主题：深色（与 VentoOS 一致）。
  */
 
-export type ThemeMode = 'auto' | 'light' | 'dark'
-export type ResolvedTheme = 'light' | 'dark'
-
 export const tokens = {
   radius: {
     window: 12,
@@ -61,88 +58,5 @@ export const tokens = {
   launchpad: { iconSize: 64, columns: 5 },
 } as const
 
-export const lightTheme = {
-  bg: {
-    surface: 'rgba(255, 255, 255, 0.72)',
-    surfaceHover: 'rgba(255, 255, 255, 0.85)',
-    overlay: 'rgba(255, 255, 255, 0.92)',
-    topBar: 'rgba(242, 242, 244, 0.62)',
-    dock: 'rgba(255, 255, 255, 0.58)',
-    window: 'rgba(248, 248, 250, 0.68)',
-    windowTitle: 'rgba(240, 240, 242, 0.70)',
-    windowActive: 'rgba(255, 255, 255, 0.82)',
-    contextMenu: 'rgba(248, 248, 250, 0.92)',
-    input: 'rgba(0, 0, 0, 0.05)',
-    selection: 'rgba(0, 122, 255, 0.15)',
-    itemHover: 'rgba(0, 0, 0, 0.07)',
-    launchpad: 'rgba(255, 255, 255, 0.55)',
-  },
-  text: {
-    primary: '#1d1d1f',
-    secondary: '#6e6e73',
-    tertiary: '#aeaeb2',
-    inverse: '#ffffff',
-  },
-  border: {
-    default: 'rgba(0, 0, 0, 0.08)',
-    subtle: 'rgba(0, 0, 0, 0.04)',
-    strong: 'rgba(0, 0, 0, 0.15)',
-  },
-  accent: {
-    primary: '#007AFF',
-    success: '#34C759',
-    warning: '#FF9500',
-    danger: '#FF3B30',
-    info: '#5AC8FA',
-  },
-  trafficLight: {
-    close: '#FF5F57',
-    minimize: '#FEBC2E',
-    maximize: '#28C840',
-    inactive: '#DCDCDC',
-  },
-} as const
-
-export const darkTheme = {
-  bg: {
-    surface: 'rgba(34, 34, 36, 0.20)',
-    surfaceHover: 'rgba(50, 50, 52, 0.82)',
-    overlay: 'rgba(24, 24, 26, 0.88)',
-    topBar: 'rgba(18, 18, 20, 0.68)',
-    dock: 'rgba(24, 24, 26, 0.62)',
-    window: 'rgba(32, 32, 34, 0.62)',
-    windowTitle: 'rgba(26, 26, 28, 0.68)',
-    windowActive: 'rgba(44, 44, 48, 0.78)',
-    contextMenu: 'rgba(30, 30, 32, 0.90)',
-    input: 'rgba(255, 255, 255, 0.07)',
-    selection: 'rgba(10, 132, 255, 0.25)',
-    itemHover: 'rgba(255, 255, 255, 0.09)',
-    launchpad: 'rgba(0, 0, 0, 0.60)',
-  },
-  text: {
-    primary: '#dcdcdc',
-    secondary: '#a1a1a6',
-    tertiary: '#8f8f8f',
-    inverse: '#1d1d1f',
-  },
-  border: {
-    default: 'rgba(255, 255, 255, 0.10)',
-    subtle: 'rgba(255, 255, 255, 0.05)',
-    strong: 'rgba(255, 255, 255, 0.18)',
-  },
-  accent: {
-    primary: '#0A84FF',
-    success: '#30D158',
-    warning: '#FF9F0A',
-    danger: '#FF453A',
-    info: '#64D2FF',
-  },
-  trafficLight: {
-    close: '#FF5F57',
-    minimize: '#FEBC2E',
-    maximize: '#28C840',
-    inactive: '#4A4A4C',
-  },
-} as const
-
-export const themeOf = (mode: ResolvedTheme) => (mode === 'dark' ? darkTheme : lightTheme)
+// 主题外观常量（light/dark 两套 CSS 变量）已迁至 assets/styles/app.css 的 --vd-* 变量，
+// 主题模式类型见 store/useSettings.ts；本文件仅保留布局/动效 Token。
